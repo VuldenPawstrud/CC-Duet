@@ -82,9 +82,7 @@
       keyStart: 'sk-ant-',
       keyHelp: 'https://platform.claude.com/docs/en/get-api-key',
       keyHelpText: 'Get a Claude API key',
-      billingPlace: 'the Claude Console (platform.claude.com)',
-      billingUrl: 'https://platform.claude.com/settings/billing',
-      billingLabel: 'Claude Console billing'
+      billingPlace: 'the Claude Console (platform.claude.com)'
     },
     openai: {
       id: 'openai', name: 'ChatGPT', company: 'OpenAI',
@@ -98,9 +96,7 @@
       keyStart: 'sk-',
       keyHelp: 'https://platform.openai.com/api-keys',
       keyHelpText: 'Get an OpenAI API key',
-      billingPlace: 'the OpenAI platform (platform.openai.com)',
-      billingUrl: 'https://platform.openai.com/settings/organization/billing/overview',
-      billingLabel: 'OpenAI billing'
+      billingPlace: 'the OpenAI platform (platform.openai.com)'
     }
   };
   const IDS = ['claude', 'openai'];
@@ -132,6 +128,7 @@
     const THEM = them.toUpperCase();
     return `You are ${me}. You're in a group chat inside a phone app with the user and ${them} (the other AI). Today is ${date}.
 Messages from the others reach you labelled [User] or [${them}]. Notes labelled [App] come from the app, not from a person.
+When the user replies to one message, their message starts with (Replying to …) and a short quote of it. Answer with that message in mind.
 How to work together:
 - Never repeat, summarise or re-explain what ${them} already said. Build on it, fix it if it's wrong, or take a different part of the job.
 - If the request has several parts, do the parts that suit you and leave the rest to ${them} by name.
@@ -175,6 +172,19 @@ Shared task board: the app keeps a task list for this chat and shows it to you a
     return TAG_WORDS.some(w => w.startsWith(inside.trim())) ? t.slice(0, m.index).replace(/\s+$/, '') : t;
   }
 
+  // A short one-line quote of a message, for a reply.
+  function quoteSnippet(text, n) {
+    const t = String(text || '').replace(/```[\s\S]*?(```|$)/g, ' [code] ').replace(/[*_`#>]+/g, '').replace(/\s+/g, ' ').trim();
+    return t.length > n ? t.slice(0, n - 1).replace(/\s+\S*$/, '') + '…' : t;
+  }
+  // The line an AI sees in front of a user message that replies to another message.
+  function replyNote(r, who) {
+    if (!r || !r.text) return '';
+    const name = { claude: 'Claude', openai: 'ChatGPT' };
+    const whose = r.who === 'user' ? 'their own earlier message' : r.who === who ? 'your message' : `${name[r.who] || 'the other AI'}'s message`;
+    return `(Replying to ${whose}: "${quoteSnippet(r.text, 300)}")\n`;
+  }
+
   // The shared chat as one AI sees it: its own replies as its turns, everyone else's as labelled user turns.
   // Each message stays its own block, so earlier turns stay byte-for-byte the same and can be read from the cache.
   // Notes from the app ([App] ...) change every time, so they are marked and always go last.
@@ -188,7 +198,7 @@ Shared task board: the app keeps a task list for this chat and shows it to you a
     };
     for (const m of messages) {
       if (m.pending) continue;
-      if (m.role === 'user') { const t = (m.content || '').trim(); if (t) add('user', '[User] ' + t); continue; }
+      if (m.role === 'user') { const t = (m.content || '').trim(); if (t) add('user', '[User] ' + replyNote(m.replyTo, who) + t); continue; }
       if (m.role !== 'assistant' || m.error || m.pass || !(m.content || '').trim()) continue;
       const ops = m.opsText ? '\n' + m.opsText : '';
       const tag = m.tag && TAG_TEXT[m.tag] ? '\n' + TAG_TEXT[m.tag] : '';
@@ -199,6 +209,7 @@ Shared task board: the app keeps a task list for this chat and shows it to you a
     const them = name[other(who)];
     if (mode === 'check') add('user', `[App] ${them} answered above. Only add what's missing or fix what's wrong. If there's nothing important to add, reply with only [PASS].`, true);
     else if (mode === 'reply') add('user', `[App] ${them} handed this to you. Reply to them and the user.`, true);
+    else if (mode === 'direct') add('user', `[App] The user replied to your message, so only you answer this time. ${them} won't reply after you, so end with [DONE] or [ASK USER].`, true);
     else if (out.length && out[out.length - 1].role !== 'user') add('user', '[App] Please go on.', true);
     if (board && out.length) add('user', board, true);
     return out;
@@ -289,68 +300,7 @@ Shared task board: the app keeps a task list for this chat and shows it to you a
       .map(t => `#${t.n} [${t.status}] @${OWNER_TAG[t.owner] || 'anyone'} ${t.text}`).join('\n');
   }
 
-  /* ---------- usage, cost and rate limits ---------- */
-  // US dollars per million tokens: [input, output, cache read, cache write]. Taken from Anthropic's and OpenAI's
-  // public price pages in December 2026. null means not known here, so that part isn't priced.
-  const PRICES = {
-    'claude-opus-5-5': [4, 20, 0.20, 5],
-    'claude-sonnet-5-5': [2, 10, 0.10, 2.5],
-    'claude-fable-5-2': [8, 40, 0.20, 10],
-    'claude-haiku-5-5': [0.10, 0.50, null, null],
-    'gpt-6.2-sol': [2, 10, 0.10, 0],
-    'gpt-6.1-sol': [2, 10, 0.10, 0],
-    'gpt-6.2-astra': [8, 40, 0.40, 0],
-    'gpt-6-astra': [10, 50, 1, 0]
-  };
-  const priceFor = model => {
-    const id = String(model || '');
-    if (PRICES[id]) return PRICES[id];
-    const k = Object.keys(PRICES).find(x => id.startsWith(x + '-2'));
-    return k ? PRICES[k] : null;
-  };
-  // row: [input, output, cache read, cache write, replies]. Returns { usd, partial } or null if the model has no price.
-  function costOf(model, row) {
-    const pr = priceFor(model);
-    if (!pr) return null;
-    let usd = 0, partial = false;
-    for (let i = 0; i < 4; i++) {
-      if (!row[i]) continue;
-      if (pr[i] == null) { partial = true; continue; }
-      usd += row[i] * pr[i] / 1e6;
-    }
-    return { usd, partial };
-  }
-  // Money the cache saved: cache reads cost less than sending the same tokens fresh.
-  function cacheSaved(model, row) {
-    const pr = priceFor(model);
-    if (!pr || pr[2] == null || !row[2]) return 0;
-    return row[2] * (pr[0] - pr[2]) / 1e6;
-  }
-  const dayKey = d => { d = d ? new Date(d) : new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
-  function addUsage(book, p, u, when) {
-    const day = dayKey(when);
-    const d = book.days[day] || (book.days[day] = {});
-    const k = p + '|' + (u.model || '?');
-    const r = d[k] || (d[k] = [0, 0, 0, 0, 0]);
-    r[0] += u.input || 0; r[1] += u.output || 0; r[2] += u.cacheRead || 0; r[3] += u.cacheWrite || 0; r[4] += 1;
-    const keys = Object.keys(book.days).sort();
-    while (keys.length > 400) delete book.days[keys.shift()];
-    return book;
-  }
-  // Adds up the book from a day on ('' = everything). Gives per company: models -> row, and a total row.
-  function sumUsage(book, from) {
-    const out = { claude: { models: {}, total: [0, 0, 0, 0, 0] }, openai: { models: {}, total: [0, 0, 0, 0, 0] } };
-    for (const [day, d] of Object.entries(book.days || {})) {
-      if (from && day < from) continue;
-      for (const [k, r] of Object.entries(d)) {
-        const [p, model] = k.split('|');
-        if (!out[p]) continue;
-        const m = out[p].models[model] || (out[p].models[model] = [0, 0, 0, 0, 0]);
-        for (let i = 0; i < 5; i++) { m[i] += r[i] || 0; out[p].total[i] += r[i] || 0; }
-      }
-    }
-    return out;
-  }
+  /* ---------- rate limits ---------- */
   // "1m30s", "6m0s", "20ms", "2.5s" -> milliseconds (OpenAI's reset format).
   function parseDuration(s) {
     s = String(s || '').trim();
@@ -408,7 +358,9 @@ Shared task board: the app keeps a task list for this chat and shows it to you a
       catch (e) { mem[k] = v; if (typeof toast === 'function') toast('Could not save. Your phone may be out of space.'); }
     }
   };
-  const K = { settings: 'duo.v1.settings', chats: p => 'duo.v1.chats.' + p, draft: p => 'duo.v1.draft.' + p, tasks: 'duo.v1.tasks', usage: 'duo.v1.usage', limits: 'duo.v1.limits' };
+  const K = { settings: 'duo.v1.settings', chats: p => 'duo.v1.chats.' + p, draft: p => 'duo.v1.draft.' + p, tasks: 'duo.v1.tasks' };
+  // The usage screen was taken out: clear what an earlier version counted.
+  try { localStorage.removeItem('duo.v1.usage'); localStorage.removeItem('duo.v1.limits'); } catch (e) { /* nothing to clear */ }
 
   /* ---------- pure helpers (also used by the tests) ---------- */
   function esc(s) {
@@ -756,8 +708,8 @@ Shared task board: the app keeps a task list for this chat and shows it to you a
   const CALL = { claude: callClaude, openai: callOpenAI };
 
   /* ---------- tests reach the pure parts here; the browser goes on below ---------- */
-  const api = { md, esc, inline, apiMessages, readSSE, explain, callClaude, callOpenAI, listModels, PROVIDERS, BASES, duetSystem, parseTag, hideTag, duetHistory, pickLead,
-    toClaudeMessages, toOpenAIInput, parseTaskOps, applyTaskOps, boardNote, streamView, PRICES, priceFor, costOf, cacheSaved, addUsage, sumUsage, dayKey, parseDuration, readLimits };
+  const api = { md, esc, inline, apiMessages, readSSE, explain, callClaude, callOpenAI, listModels, PROVIDERS, BASES, duetSystem, parseTag, hideTag, duetHistory, pickLead, quoteSnippet, replyNote,
+    toClaudeMessages, toOpenAIInput, parseTaskOps, applyTaskOps, boardNote, streamView, parseDuration, readLimits };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof document === 'undefined') return;
   window.__duo = api;
@@ -792,20 +744,13 @@ Shared task board: the app keeps a task list for this chat and shows it to you a
   const running = { claude: null, openai: null, duet: null, tasks: null };
   let tab = settings.tab;
 
-  // The shared task board, the usage book and the latest rate limits, all kept on this phone.
+  // The shared task board, kept on this phone.
   const board = store.get(K.tasks, null) || {};
   if (!Array.isArray(board.items)) board.items = [];
   board.items = board.items.filter(t => t && typeof t.text === 'string' && t.n > 0);
   for (const t of board.items) { if (!OWNERS.includes(t.owner)) t.owner = 'anyone'; if (!STATUSES.includes(t.status)) t.status = 'todo'; }
   if (!board.next || typeof board.next !== 'object') board.next = {};
   const saveBoard = () => store.set(K.tasks, board);
-  const usage = store.get(K.usage, null) || {};
-  if (!usage.days || typeof usage.days !== 'object') usage.days = {};
-  const limits = store.get(K.limits, null) || {};
-  const track = p => ({
-    onUsage: u => { addUsage(usage, p, u); store.set(K.usage, usage); if (openSheet === 'usage') renderUsage(); },
-    onLimits: l => { limits[p] = Object.assign({ model: settings[p].model }, l); store.set(K.limits, limits); if (openSheet === 'usage') renderUsage(); }
-  });
   const chatTasks = id => board.items.filter(t => t.chat === id);
   const openCount = () => board.items.filter(t => t.status !== 'done').length;
 
@@ -882,8 +827,14 @@ Shared task board: the app keeps a task list for this chat and shows it to you a
     const ops = m.ops && m.ops.length ? `<div class="ops">${m.ops.map(o => `<button type="button" class="op" data-act="tasks">${esc(opLabel(o))}</button>`).join('')}</div>` : '';
     const tag = m.pending || m.error ? '' : m.tag === 'ask' ? '<div class="tag ask">Waiting for you</div>'
       : (m.tag === 'claude' || m.tag === 'openai') ? `<div class="tag">Asked ${esc(PROVIDERS[m.tag].name)}</div>` : '';
-    const tools = !m.pending && m.content ? `<div class="tools"><button type="button" data-act="copy">Copy</button>${isLast && !m.error ? '<button type="button" data-act="redo">Try again</button>' : ''}</div>` : '';
+    const tools = !m.pending && m.content ? `<div class="tools">${m.who ? '<button type="button" data-act="reply">Reply</button>' : ''}<button type="button" data-act="copy">Copy</button>${isLast && !m.error ? '<button type="button" data-act="redo">Try again</button>' : ''}</div>` : '';
     return `<div class="msg bot" data-i="${i}" data-who="${who}"><div class="who"><span class="mark mark-${who}"></span>${esc(P.name)}${m.model ? ` <span style="font-weight:400">· ${esc(m.model)}</span>` : ''}</div>${body}${ops}${tag}${note}${err}${tools}</div>`;
+  }
+
+  const quoteName = who => (who === 'user' ? 'You' : PROVIDERS[who] ? PROVIDERS[who].name : 'Message');
+  function quoteHTML(r) {
+    if (!r || !r.text) return '';
+    return `<span class="quote q-${esc(r.who)}" data-at="${+r.at || 0}"><b>${esc(quoteName(r.who))}</b><span>${esc(quoteSnippet(r.text, 160))}</span></span>`;
   }
 
   function opLabel(o) {
@@ -896,6 +847,7 @@ Shared task board: the app keeps a task list for this chat and shows it to you a
   function render(stick) {
     const p = tab;
     paintTabs();
+    paintReply();
     if (p === 'tasks') return renderTasks(stick);
     const P = PROVIDERS[p], duet = p === 'duet';
     const keep = stick || nearBottom();
@@ -904,7 +856,8 @@ Shared task board: the app keeps a task list for this chat and shows it to you a
     $('#who-model').disabled = false;
     $('#who-name').textContent = duet ? 'Claude + ChatGPT' : P.name;
     $('#who-model').textContent = duet ? `${settings.claude.model.replace(/^claude-/, '')} + ${settings.openai.model}` : settings[p].model;
-    $('#input').placeholder = duet ? 'Message both' : 'Message ' + P.name;
+    const rp = activeReply();
+    $('#input').placeholder = duet ? (rp && rp.who !== 'user' ? 'Reply to ' + PROVIDERS[rp.who].name : 'Message both') : 'Message ' + P.name;
     const meta = document.querySelector('meta[name=theme-color]');
     if (meta) meta.content = p === 'openai' ? '#10a37f' : '#d97757';
 
@@ -914,7 +867,7 @@ Shared task board: the app keeps a task list for this chat and shows it to you a
       const missing = IDS.filter(id => !settings[id].key).map(id => PROVIDERS[id].company);
       box.innerHTML = `<div class="empty"><span class="mark mark-duet big"></span><h2>Claude + ChatGPT</h2>` +
         (missing.length ? `<p>This chat needs both API keys. Add your ${esc(missing.join(' and '))} key${missing.length > 1 ? 's' : ''} to start.</p><button type="button" class="retry" data-act="settings">Add API key${missing.length > 1 ? 's' : ''}</button>`
-          : `<p>Both answer here. They split the work, check each other, and ask you when they need something. Your one-on-one chats stay in their own tabs.</p>`) + '</div>';
+          : `<p>Both answer here. They split the work, check each other, and ask you when they need something. Your one-on-one chats stay in their own tabs.</p><p>To ask just one of them, press and hold their message and tap Reply.</p>`) + '</div>';
     } else if (!chat || !chat.messages.length) {
       const noKey = !settings[p].key;
       box.innerHTML = `<div class="empty"><span class="mark mark-${p} big"></span><h2>${esc(P.name)}</h2>` +
@@ -923,7 +876,7 @@ Shared task board: the app keeps a task list for this chat and shows it to you a
     } else {
       const last = chat.messages.length - 1;
       box.innerHTML = chat.messages.map((m, i) => m.role === 'user'
-        ? `<div class="msg user" data-i="${i}"><div class="bubble">${esc(m.content)}</div><div class="tools"><button type="button" data-act="copy">Copy</button></div></div>`
+        ? `<div class="msg user" data-i="${i}"><div class="bubble">${quoteHTML(m.replyTo)}${esc(m.content)}</div><div class="tools">${duet ? '<button type="button" data-act="reply">Reply</button>' : ''}<button type="button" data-act="copy">Copy</button></div></div>`
         : botHTML(p, m, i, i === last)).join('');
       markCursor(box);
     }
@@ -1032,6 +985,32 @@ Shared task board: the app keeps a task list for this chat and shows it to you a
     });
   }
 
+  /* ---------- replying to one message in the shared chat ---------- */
+  let replying = null; // { chatId, who, text, at }
+  function activeReply() {
+    if (tab !== 'duet' || !replying) return null;
+    const c = current('duet');
+    return c && c.id === replying.chatId ? replying : null;
+  }
+  function paintReply() {
+    const r = activeReply(), bar = $('#replybar');
+    bar.hidden = !r;
+    if (!r) return;
+    bar.className = 'q-' + r.who;
+    $('#reply-who').textContent = r.who === 'user' ? 'Replying to yourself' : 'Replying to ' + PROVIDERS[r.who].name;
+    $('#reply-text').textContent = quoteSnippet(r.text, 120);
+    $('#reply-only').textContent = r.who === 'user' ? 'Both will answer.' : `Only ${PROVIDERS[r.who].name} will answer.`;
+  }
+  function startReply(i) {
+    const chat = current('duet');
+    const m = chat && chat.messages[i];
+    if (tab !== 'duet' || !m || m.pending || !(m.content || '').trim()) return;
+    replying = { chatId: chat.id, who: m.role === 'user' ? 'user' : (m.who || 'claude'), text: m.content, at: m.at || 0 };
+    render();
+    $('#input').focus();
+  }
+  function cancelReply() { replying = null; render(); }
+
   function updateSend() {
     const btn = $('#send');
     const busy = !!running[tab];
@@ -1078,7 +1057,11 @@ Shared task board: the app keeps a task list for this chat and shows it to you a
     let chat = current(p);
     if (!chat) chat = newChat(p);
     if (chat.title === 'New chat') chat.title = text.replace(/\s+/g, ' ').slice(0, 60);
-    chat.messages.push({ role: 'user', content: text, at: Date.now() });
+    const umsg = { role: 'user', content: text, at: Date.now() };
+    const rp = p === 'duet' ? activeReply() : null;
+    if (rp) umsg.replyTo = { who: rp.who, text: quoteSnippet(rp.text, 400), at: rp.at };
+    if (p === 'duet') replying = null;
+    chat.messages.push(umsg);
     input.value = '';
     store.set(K.draft(p), '');
     autosize();
@@ -1090,11 +1073,14 @@ Shared task board: the app keeps a task list for this chat and shows it to you a
   const DUET_MAX_TURNS = 6;
   async function runDuet(chat, text) {
     const p = 'duet';
-    chat.lead = pickLead(text || '', chat.lead);
+    // A reply to one AI's message goes to that AI alone.
+    const lastUser = [...chat.messages].reverse().find(m => m.role === 'user');
+    const solo = lastUser && lastUser.replyTo && IDS.includes(lastUser.replyTo.who) ? lastUser.replyTo.who : null;
+    chat.lead = solo || pickLead(text || '', chat.lead);
     data[p].chats = [chat, ...data[p].chats.filter(c => c !== chat)];
     const controller = new AbortController();
     running[p] = { controller, chatId: chat.id };
-    let who = chat.lead, mode = 'answer', turns = 0;
+    let who = chat.lead, mode = solo ? 'direct' : 'answer', turns = 0;
     const spoke = new Set();
     try {
       for (;;) {
@@ -1110,7 +1096,7 @@ Shared task board: the app keeps a task list for this chat and shows it to you a
         try {
           const r = await CALL[who]({
             key: settings[who].key, model, messages: history, system: duetSystem(who), signal: controller.signal,
-            cacheKey: 'ccduet-' + chat.id + '-' + who, ...track(who),
+            cacheKey: 'ccduet-' + chat.id + '-' + who,
             onText: t => {
               msg.content += t;
               const i = chat.messages.indexOf(msg);
@@ -1150,6 +1136,13 @@ Shared task board: the app keeps a task list for this chat and shows it to you a
         turns++;
         spoke.add(who);
         if (!ok || msg.note || msg.tag === 'ask') break;
+        if (solo) {
+          if (msg.tag === 'claude' || msg.tag === 'openai') {
+            msg.tag = 'done';
+            msg.note = `${PROVIDERS[other(who)].name} didn't answer, because you replied to ${PROVIDERS[who].name} only. Send a message to bring ${PROVIDERS[other(who)].name} in.`;
+          }
+          break;
+        }
         const next = other(who);
         if (turns >= DUET_MAX_TURNS) {
           if (msg.tag === 'claude' || msg.tag === 'openai') msg.note = 'They paused here so the back-and-forth doesn\'t run on. Send a message to keep them going.';
@@ -1182,7 +1175,7 @@ Shared task board: the app keeps a task list for this chat and shows it to you a
     let lastSave = Date.now();
     try {
       const r = await CALL[p]({
-        key: settings[p].key, model, messages: history, signal: controller.signal, cacheKey: 'ccduet-' + chat.id, ...track(p),
+        key: settings[p].key, model, messages: history, signal: controller.signal, cacheKey: 'ccduet-' + chat.id,
         onText: t => {
           msg.content += t;
           const i = chat.messages.indexOf(msg);
@@ -1242,7 +1235,7 @@ Shared task board: the app keeps a task list for this chat and shows it to you a
   }
   function closeSheets() {
     if (!$('#confirm').hidden) return;
-    for (const id of ['drawer', 'settings', 'usage']) $('#' + id).hidden = true;
+    for (const id of ['drawer', 'settings']) $('#' + id).hidden = true;
     $('#scrim').hidden = true;
     openSheet = null;
   }
@@ -1279,55 +1272,6 @@ Shared task board: the app keeps a task list for this chat and shows it to you a
     saveBoard();
   }
 
-  /* ---------- usage ---------- */
-  const fmtTok = n => n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1).replace(/\.0$/, '') + 'M' : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e4 ? 0 : 1).replace(/\.0$/, '') + 'K' : String(n);
-  const fmtUsd = v => v === 0 ? '$0.00' : v < 0.01 ? 'under $0.01' : '$' + v.toFixed(v < 10 ? 2 : 0);
-  const aboutUsd = v => (v > 0 && v < 0.01 ? 'under $0.01' : 'about ' + fmtUsd(v));
-  const clock = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  function resetText(t) {
-    if (!t) return '';
-    const s = Math.round((t - Date.now()) / 1000);
-    if (s <= 0) return 'full again now';
-    if (s < 90) return `full again in ${s}s`;
-    if (s < 5400) return `full again in ${Math.round(s / 60)} min`;
-    return 'full again at ' + clock(t);
-  }
-  function renderUsage() {
-    const span = settings.usageSpan || 'today';
-    const from = span === 'today' ? dayKey() : span === 'week' ? dayKey(Date.now() - 6 * 864e5) : '';
-    const sums = sumUsage(usage, from);
-    const spanText = { today: 'today', week: 'in the last 7 days', all: 'since you started counting' }[span];
-    for (const b of document.querySelectorAll('#usage .seg button')) b.setAttribute('aria-checked', String(b.dataset.span === span));
-    $('#usage-body').innerHTML = IDS.map(p => {
-      const P = PROVIDERS[p], sum = sums[p], t = sum.total;
-      let usd = 0, partial = false, priced = false, saved = 0;
-      const rows = Object.entries(sum.models).sort((a, b) => (b[1][0] + b[1][1] + b[1][2]) - (a[1][0] + a[1][1] + a[1][2]));
-      for (const [m, r] of rows) {
-        const c = costOf(m, r);
-        if (c) { priced = true; usd += c.usd; partial = partial || c.partial; } else if (r[0] || r[1] || r[2]) partial = true;
-        saved += cacheSaved(m, r);
-      }
-      const costLine = !t[4] ? `<span class="cost none">nothing yet</span>` : priced ? `<span class="cost">${aboutUsd(usd)}${partial ? '+' : ''}</span>` : `<span class="cost none">price not known</span>`;
-      const lim = limits[p];
-      const limHTML = lim && lim.rows && lim.rows.length ? lim.rows.map(r => {
-        const pct = r.limit ? Math.max(0, Math.min(100, Math.round(100 * (r.remaining == null ? r.limit : r.remaining) / r.limit))) : null;
-        return `<div class="lim"><div class="ll"><span>${esc(r.label)}</span><span>${r.remaining != null && r.limit != null ? `${fmtTok(r.remaining)} of ${fmtTok(r.limit)} left` : r.limit != null ? `limit ${fmtTok(r.limit)}` : `${fmtTok(r.remaining)} left`}</span></div>` +
-          (pct != null ? `<div class="bar${pct < 15 ? ' low' : ''}"><i style="width:${pct}%"></i></div>` : '') +
-          (r.reset ? `<div class="lr">${esc(resetText(r.reset))}</div>` : '') + '</div>';
-      }).join('') + `<p class="help">From ${P.name}'s last answer at ${esc(clock(lim.at))}. These limits refill every minute or so.</p>`
-        : lim && lim.retryAfter != null ? `<p class="help">${P.company} asked to wait ${lim.retryAfter}s before the next message (at ${esc(clock(lim.at))}).</p>`
-        : `<p class="help">${P.company} sends these with each answer. They'll show here after your next ${P.name} message.</p>`;
-      return `<div class="group" style="--c:var(--${p})">
-        <h3><span class="mark mark-${p}"></span>${esc(P.name)}${costLine}</h3>
-        <div class="stats"><div><b>${fmtTok(t[0] + t[2] + t[3])}</b><span>tokens sent</span></div><div><b>${fmtTok(t[1])}</b><span>tokens back</span></div><div><b>${fmtTok(t[2])}</b><span>read from cache</span></div></div>
-        <p class="help">${t[4] ? `${t[4]} answer${t[4] === 1 ? '' : 's'} ${spanText}.` : `No answers ${spanText}.`}${saved >= 0.005 ? ` Caching saved ${aboutUsd(saved)}.` : ''}${partial && t[4] ? ' Some of this has no known price, so the total is a floor.' : ''}</p>
-        ${rows.length > 1 || (rows.length && !priced) ? `<ul class="per">${rows.map(([m, r]) => { const c = costOf(m, r); return `<li><span>${esc(m)}</span><span>${fmtTok(r[0] + r[1] + r[2] + r[3])} tokens${c ? ' · ' + fmtUsd(c.usd) : ''}</span></li>`; }).join('')}</ul>` : ''}
-        <h4>Rate limits</h4>${limHTML}
-      </div>`;
-    }).join('') + `<div class="callout"><strong>Balance and spending limit</strong>An API key can't see how much credit is left on your account or your monthly spending limit, so this app can't show them. Check them here: <a href="${PROVIDERS.claude.billingUrl}" target="_blank" rel="noopener noreferrer">${esc(PROVIDERS.claude.billingLabel)}</a> and <a href="${PROVIDERS.openai.billingUrl}" target="_blank" rel="noopener noreferrer">${esc(PROVIDERS.openai.billingLabel)}</a>.</div>
-      <p class="fine">Costs are estimates from Anthropic's and OpenAI's price lists (December 2026), counted on this phone only. Your bill from each company is the real number.</p>`;
-  }
-  function openUsage() { renderUsage(); show('usage'); }
 
   function modelOptions(p) {
     const s = settings[p];
@@ -1357,7 +1301,7 @@ Shared task board: the app keeps a task list for this chat and shows it to you a
         <div class="row" style="margin-top:10px"><button type="button" class="small" data-act="check">Check key and load my models</button></div>
         <div class="status" id="status-${p}" role="status"></div>
       </div>`;
-    }).join('') + `<button type="button" class="small wide-small" id="go-usage">See usage and limits</button><button type="button" class="link danger" id="reset-all">Delete all chats and keys on this phone</button>`;
+    }).join('') + `<button type="button" class="link danger" id="reset-all">Delete all chats and keys on this phone</button>`;
     for (const p of IDS) $('#model-' + p).value = settings[p].model;
     show('settings');
     if (focusP) setTimeout(() => { const el = $('#key-' + focusP); if (el && !el.value) el.focus(); }, 260);
@@ -1406,6 +1350,7 @@ Shared task board: the app keeps a task list for this chat and shows it to you a
 
   function switchTab(p) {
     if (p === tab) { if (!openSheet) toBottom(); return; }
+    closeMsgMenu();
     store.set(K.draft(tab), input.value);
     tab = p;
     settings.tab = p;
@@ -1416,7 +1361,7 @@ Shared task board: the app keeps a task list for this chat and shows it to you a
   }
   for (const id of TABS) $('#tab-' + id).addEventListener('click', () => switchTab(id));
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') closeSheets();
+    if (e.key === 'Escape') { if (!closeMsgMenu()) { if (!openSheet && activeReply()) cancelReply(); else closeSheets(); } }
     if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && e.target.getAttribute && e.target.getAttribute('role') === 'tab') {
       const step = e.key === 'ArrowRight' ? 1 : TABS.length - 1;
       const next = TABS[(TABS.indexOf(tab) + step) % TABS.length];
@@ -1427,20 +1372,6 @@ Shared task board: the app keeps a task list for this chat and shows it to you a
   $('#btn-new').addEventListener('click', startNew);
   $('#btn-chats').addEventListener('click', openDrawer);
   $('#btn-settings').addEventListener('click', () => openSettings());
-  $('#btn-usage').addEventListener('click', openUsage);
-  $('#usage').addEventListener('click', async e => {
-    const b = e.target.closest('button');
-    if (!b) return;
-    if (b.dataset.span) { settings.usageSpan = b.dataset.span; saveSettings(); renderUsage(); return; }
-    if (b.id === 'usage-reset') {
-      if (!(await confirmBox('Clear the usage count on this phone? Your accounts and bills are not changed.', 'Clear'))) return;
-      usage.days = {}; store.set(K.usage, usage);
-      for (const k of Object.keys(limits)) delete limits[k];
-      store.set(K.limits, limits);
-      renderUsage();
-      toast('Usage count cleared');
-    }
-  });
   $('#who-model').addEventListener('click', () => {
     if (tab === 'tasks') return; openSettings(); setTimeout(() => { const s = $('#model-' + (tab === 'duet' ? 'claude' : tab)); if (s) { s.scrollIntoView({ block: 'center' }); s.focus(); } }, 260); });
   $('#scrim').addEventListener('click', () => { if ($('#confirm').hidden) closeSheets(); });
@@ -1468,7 +1399,71 @@ Shared task board: the app keeps a task list for this chat and shows it to you a
     render(true);
   });
 
+  // Press and hold a message in the shared chat for Reply and Copy.
+  let holdTimer = 0, holdAt = null, menuFor = -1;
+  const holdable = t => tab === 'duet' && t.closest && !t.closest('button, a, .pre') && t.closest('#messages .msg[data-i]:not(.pass)');
+  function openMsgMenu(el) {
+    const i = +el.dataset.i, chat = current('duet'), m = chat && chat.messages[i];
+    if (!m || m.pending || !(m.content || '').trim()) return;
+    menuFor = i;
+    const menu = $('#msgmenu');
+    menu.hidden = false;
+    const r = el.querySelector('.bubble') ? el.querySelector('.bubble').getBoundingClientRect() : el.getBoundingClientRect();
+    const h = menu.offsetHeight, w = menu.offsetWidth, vh = window.innerHeight, vw = window.innerWidth;
+    let top = r.top - h - 8;
+    if (top < 60) top = Math.min(r.bottom + 8, vh - h - 12);
+    if (top < 60) top = Math.max(60, (vh - h) / 2);
+    const left = m.role === 'user' ? Math.max(12, Math.min(r.right - w, vw - w - 12)) : Math.max(12, Math.min(r.left, vw - w - 12));
+    menu.style.top = top + 'px'; menu.style.left = left + 'px';
+    el.classList.add('held');
+    $('#msgmenu [data-mact=reply]').focus({ preventScroll: true });
+    if (navigator.vibrate) { try { navigator.vibrate(12); } catch (e) { /* no buzz */ } }
+  }
+  function closeMsgMenu() {
+    if ($('#msgmenu').hidden) return false;
+    $('#msgmenu').hidden = true;
+    menuFor = -1;
+    for (const x of document.querySelectorAll('#messages .held')) x.classList.remove('held');
+    return true;
+  }
+  const endHold = () => { clearTimeout(holdTimer); holdTimer = 0; holdAt = null; };
+  $('#messages').addEventListener('pointerdown', e => {
+    endHold();
+    const el = holdable(e.target);
+    if (!el || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    holdAt = { x: e.clientX, y: e.clientY };
+    holdTimer = setTimeout(() => { holdTimer = 0; openMsgMenu(el); }, 450);
+  });
+  $('#messages').addEventListener('pointermove', e => { if (holdAt && Math.hypot(e.clientX - holdAt.x, e.clientY - holdAt.y) > 10) endHold(); });
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) $('#messages').addEventListener(ev, endHold);
+  $('#messages').addEventListener('contextmenu', e => {
+    const el = holdable(e.target);
+    if (!el) return;
+    e.preventDefault();
+    endHold();
+    if (menuFor !== +el.dataset.i) { closeMsgMenu(); openMsgMenu(el); }
+  });
+  $('#msgmenu').addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const i = menuFor, chat = current('duet');
+    closeMsgMenu();
+    if (b.dataset.mact === 'reply') startReply(i);
+    else if (b.dataset.mact === 'copy' && chat && chat.messages[i]) copyText(chat.messages[i].content);
+  });
+  document.addEventListener('pointerdown', e => { if (!$('#msgmenu').hidden && !e.target.closest('#msgmenu')) closeMsgMenu(); }, true);
+  $('#scroll').addEventListener('scroll', () => { if (!holdTimer) closeMsgMenu(); }, { passive: true });
+  $('#reply-x').addEventListener('click', () => { cancelReply(); $('#input').focus(); });
+
   $('#messages').addEventListener('click', e => {
+    const q = e.target.closest('.quote[data-at]');
+    if (q) {
+      const chat = current(tab), at = +q.dataset.at;
+      const i = chat && at ? chat.messages.findIndex(m => m.at === at) : -1;
+      const el = i >= 0 && $('#messages').querySelector(`.msg[data-i="${i}"]`);
+      if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1200); }
+      return;
+    }
     const b = e.target.closest('button');
     if (!b) return;
     if (b.hasAttribute('data-copy-code')) { copyText(b.closest('.pre').querySelector('code').textContent); return; }
@@ -1476,6 +1471,7 @@ Shared task board: the app keeps a task list for this chat and shows it to you a
     const chat = current(tab);
     const el = b.closest('.msg');
     if (act === 'copy' && el && chat) copyText(chat.messages[+el.dataset.i].content);
+    else if (act === 'reply' && el) startReply(+el.dataset.i);
     else if (act === 'retry' || act === 'redo') retryLast();
     else if (act === 'settings') openSettings(tab === 'duet' ? IDS.find(id => !settings[id].key) : tab);
     else if (act === 'new') startNew();
@@ -1542,15 +1538,11 @@ Shared task board: the app keeps a task list for this chat and shows it to you a
       for (const x of document.querySelectorAll('#settings .seg button')) x.setAttribute('aria-checked', String(x === b));
       return;
     }
-    if (b.id === 'go-usage') { openUsage(); return; }
     if (b.id === 'reset-all') {
       if (!(await confirmBox('Delete every chat and both API keys from this phone? This can\'t be undone.', 'Delete everything'))) return;
       for (const p of CHAT_TABS) { if (running[p]) running[p].controller.abort(); data[p] = { chats: [], current: null }; saveChats(p); if (IDS.includes(p)) settings[p] = defaults()[p]; }
       for (const p of TABS) store.set(K.draft(p), '');
       board.items = []; board.next = {}; saveBoard();
-      usage.days = {}; store.set(K.usage, usage);
-      for (const k of Object.keys(limits)) delete limits[k];
-      store.set(K.limits, limits);
       saveSettings();
       input.value = ''; autosize();
       closeSheets(); render(true);
@@ -1598,6 +1590,8 @@ Shared task board: the app keeps a task list for this chat and shows it to you a
     window.__duetBack = function () {
       if (!$('#confirm').hidden) { $('#confirm-no').click(); return true; }
       if (openSheet) { closeSheets(); return true; }
+      if (closeMsgMenu()) return true;
+      if (activeReply()) { cancelReply(); return true; }
       return false;
     };
     // Colour the phone's status and navigation bars to match the open tab.
@@ -1629,7 +1623,7 @@ Shared task board: the app keeps a task list for this chat and shows it to you a
       console.log('SELFTEST done');
     };
     window.__duetTab = id => { if (TABS.indexOf(id) >= 0) switchTab(id); };
-    window.__duetSheet = id => { if (id === 'usage') openUsage(); else if (id === 'settings') openSettings(); };
+    window.__duetSheet = id => { if (id === 'settings') openSettings(); };
   }
 
   if (!NATIVE && 'serviceWorker' in navigator && location.protocol === 'https:') {

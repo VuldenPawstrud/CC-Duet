@@ -221,27 +221,27 @@ body.kb #tabs{display:none}
 :root[data-theme=dark] .link.target{color:#aab1ff}
 .tasks .fine{text-align:center;padding:0 10px}
 
-/* usage */
-#usage .seg{margin:2px 0 14px}
-.group h3 .cost{margin-left:auto;font-size:15px;font-weight:700;color:var(--ink)}
-.group h3 .cost.none{font-weight:500;color:var(--soft)}
-.group h4{margin:16px 0 6px;font-size:14px}
-.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-.stats div{background:var(--bg);border-radius:12px;padding:8px 10px;display:flex;flex-direction:column}
-.stats b{font-size:20px;letter-spacing:-.01em}
-.stats span{font-size:12px;color:var(--soft);line-height:1.25}
-.per{list-style:none;margin:10px 0 0;padding:0;font-size:13px}
-.per li{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-top:1px solid var(--line)}
-.per li span:first-child{font-family:var(--mono);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.per li span:last-child{color:var(--soft);flex:none}
-.lim{margin:0 0 10px}
-.lim .ll{display:flex;justify-content:space-between;font-size:13.5px}
-.lim .ll span:last-child{color:var(--soft)}
-.bar{height:8px;border-radius:4px;background:var(--line);margin-top:5px;overflow:hidden}
-.bar i{display:block;height:100%;background:var(--c);border-radius:4px}
-.bar.low i{background:var(--danger)}
-.lr{font-size:12px;color:var(--soft);margin-top:3px}
-.callout{border-radius:14px;padding:12px 14px;margin:0 0 12px;font-size:14px;background:var(--bg);border:1px solid var(--line)}
-.callout strong{display:block;margin-bottom:3px}
-.callout a{color:inherit;font-weight:600}
-.wide-small{width:100%;margin:0 0 6px}
+/* replying to one message in the Both tab */
+body[data-tab=duet] #messages .msg{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.quote{display:block;border-left:3px solid var(--qc,var(--soft));background:rgb(0 0 0 / .06);border-radius:8px;padding:5px 9px;margin:0 0 7px;font-size:13.5px;line-height:1.35;white-space:normal;cursor:pointer}
+:root[data-theme=dark] .quote{background:rgb(255 255 255 / .07)}
+@media (prefers-color-scheme:dark){:root[data-theme=system] .quote{background:rgb(255 255 255 / .07)}}
+.quote b{display:block;font-size:12.5px;color:var(--qc,var(--soft))}
+.quote span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--soft)}
+.q-claude{--qc:var(--claude)}.q-openai{--qc:var(--openai)}.q-user{--qc:var(--soft)}
+#replybar{display:flex;align-items:center;gap:6px;max-width:780px;width:calc(100% - 20px);margin:6px auto 0;padding:6px 4px 6px 12px;background:var(--panel);border-radius:14px;border-left:4px solid var(--qc,var(--soft));box-shadow:0 1px 3px rgb(0 0 0 / .12)}
+#replybar[hidden]{display:none}
+#replybar .rb-text{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.3}
+#replybar b{font-size:13.5px;color:var(--qc,var(--ink))}
+#replybar span{font-size:13.5px;color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#replybar small{font-size:12px;color:var(--soft)}
+#replybar .icon{width:40px;height:40px;color:var(--soft)}
+#replybar .icon svg{width:18px;height:18px}
+#msgmenu{position:fixed;z-index:15;display:flex;flex-direction:column;min-width:160px;background:var(--panel);border-radius:14px;padding:6px;box-shadow:0 10px 32px rgb(0 0 0 / .3)}
+#msgmenu[hidden]{display:none}
+#msgmenu button{display:flex;align-items:center;gap:12px;padding:11px 12px;border-radius:10px;font-size:15.5px;min-height:46px;text-align:left}
+#msgmenu button:active,#msgmenu button:focus-visible{background:var(--line)}
+#msgmenu svg{width:20px;height:20px}
+.msg.held .bubble{outline:2px solid var(--acc);outline-offset:2px}
+.msg.flash .bubble{animation:flash 1.2s ease}
+@keyframes flash{0%,40%{box-shadow:0 0 0 3px var(--acc)}100%{box-shadow:0 0 0 0 transparent}}

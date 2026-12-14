@@ -217,23 +217,8 @@ test('ChatGPT call: cache key, tokens used (cached part split out) and rate limi
   await assert.rejects(duo.callOpenAI({ key: 'k', model: 'gpt-6.2-sol', messages: [], onText: () => {}, onLimits: l => { lim = l; } }), e => /Too many/.test(e.info.title));
   assert.strictEqual(lim.retryAfter, 20);
 });
-test('usage: prices, totals, durations', () => {
-  const { costOf, cacheSaved, addUsage, sumUsage, parseDuration, priceFor, dayKey } = duo;
-  const c = costOf('claude-opus-5-5', [1e6, 1e6, 1e6, 1e6, 1]);
-  assert(Math.abs(c.usd - (4 + 20 + 0.2 + 5)) < 1e-9 && !c.partial);
-  assert.strictEqual(costOf('gpt-6.3-astra', [100, 100, 0, 0, 1]), null, 'unknown price: tokens only');
-  assert.strictEqual(costOf('claude-haiku-5-5', [1e6, 0, 10, 0, 1]).partial, true, 'cache price unknown for Haiku');
-  assert(priceFor('gpt-6.2-sol-2026-11-20'));
-  assert(!priceFor('gpt-6.2-solar'));
-  assert(Math.abs(cacheSaved('claude-sonnet-5-5', [0, 0, 1e6, 0, 1]) - 1.9) < 1e-9);
-  const book = { days: {} };
-  addUsage(book, 'claude', { model: 'claude-opus-5-5', input: 10, output: 20, cacheRead: 30, cacheWrite: 40 }, Date.now());
-  addUsage(book, 'claude', { model: 'claude-opus-5-5', input: 1, output: 1, cacheRead: 1, cacheWrite: 1 }, Date.now());
-  addUsage(book, 'openai', { model: 'gpt-6.2-sol', input: 5, output: 5 }, Date.now() - 10 * 864e5);
-  const today = sumUsage(book, dayKey());
-  assert.deepStrictEqual(today.claude.total, [11, 21, 31, 41, 2]);
-  assert.deepStrictEqual(today.openai.total, [0, 0, 0, 0, 0]);
-  assert.deepStrictEqual(sumUsage(book, '').openai.total, [5, 5, 0, 0, 1]);
+test('rate-limit headers: reset times', () => {
+  const { parseDuration } = duo;
   assert.strictEqual(parseDuration('6m0s'), 360000);
   assert.strictEqual(parseDuration('1h2m3.5s'), 3723500);
   assert.strictEqual(parseDuration('20ms'), 20);
@@ -624,6 +609,128 @@ test('both: one answers and hands off, the other replies, checks pass quietly, s
   assert.deepStrictEqual(app.errors, []);
 });
 
+test('both: reply to one message, and only the AI who wrote it answers', async () => {
+  const replies = { claude: [], openai: [] };
+  const f = makeFetch(url => {
+    const who = url.includes('anthropic') ? 'claude' : 'openai';
+    const text = replies[who].shift() || '[PASS]';
+    return { chunks: sse(who === 'claude' ? claudeEvents(text) : openaiEvents(text)) };
+  });
+  const app = boot(f, { 'duo.v1.settings': JSON.stringify({ tab: 'duet', claude: { key: 'sk-ant-a' }, openai: { key: 'sk-b' } }) });
+  assert(app.$('.empty').textContent.includes('press and hold their message and tap Reply'));
+  replies.claude.push('Plan A: **short** intro.\n[TO CHATGPT]');
+  replies.openai.push('Plan B: a list.\n[DONE]');
+  type(app, 'Two plans please'); submit(app);
+  await waitFor(() => !app.$('#send').classList.contains('stop'));
+  assert.strictEqual(f.calls.length, 2);
+  assert(app.$('#replybar').hidden && app.$('#msgmenu').hidden);
+  // press and hold Claude's message: Reply and Copy
+  let bots = [...app.d.querySelectorAll('.msg.bot')];
+  const down = (el, x) => el.dispatchEvent(new app.w.MouseEvent('pointerdown', { bubbles: true, clientX: x, clientY: 10, button: 0 }));
+  down(bots[0].querySelector('.bubble'), 10); await sleep(200);
+  bots[0].querySelector('.bubble').dispatchEvent(new app.w.MouseEvent('pointerup', { bubbles: true }));
+  await sleep(400); assert(app.$('#msgmenu').hidden, 'a tap is not a hold');
+  down(bots[0].querySelector('.bubble'), 10);
+  bots[0].querySelector('.bubble').dispatchEvent(new app.w.MouseEvent('pointermove', { bubbles: true, clientX: 60, clientY: 10 }));
+  await sleep(550); assert(app.$('#msgmenu').hidden, 'scrolling is not a hold');
+  down(bots[0].querySelector('.bubble'), 10); await sleep(550);
+  assert(!app.$('#msgmenu').hidden, 'holding opens the menu');
+  click(app, app.$('#msgmenu [data-mact=copy]'));
+  assert(app.$('#msgmenu').hidden);
+  assert.strictEqual(app.w.__copied, 'Plan A: **short** intro.');
+  bots[0].querySelector('.bubble').dispatchEvent(new app.w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  assert(!app.$('#msgmenu').hidden, 'menu opens');
+  assert(bots[0].classList.contains('held'));
+  click(app, app.$('#msgmenu [data-mact=reply]'));
+  assert(app.$('#msgmenu').hidden);
+  assert(!app.$('#replybar').hidden);
+  assert.strictEqual(app.$('#reply-who').textContent, 'Replying to Claude');
+  assert.strictEqual(app.$('#reply-text').textContent, 'Plan A: short intro.');
+  assert.strictEqual(app.$('#reply-only').textContent, 'Only Claude will answer.');
+  assert.strictEqual(app.$('#input').placeholder, 'Reply to Claude');
+  // Claude tries to hand off anyway: ChatGPT stays quiet
+  replies.claude.push('Longer A, with an example.\n[TO CHATGPT]');
+  type(app, 'more on that'); submit(app);
+  await waitFor(() => !app.$('#send').classList.contains('stop'));
+  assert.strictEqual(f.calls.length, 3, 'only Claude answered');
+  assert(f.calls[2].url.includes('anthropic'));
+  const cm = f.calls[2].body.messages, lastC = cm[cm.length - 1].content;
+  assert(lastC.some(b => b.text === '[User] (Replying to your message: "Plan A: short intro.")\nmore on that'), JSON.stringify(lastC));
+  assert(lastC.some(b => /\[App\] The user replied to your message, so only you answer/.test(b.text)));
+  assert(app.$('#replybar').hidden, 'reply bar clears after sending');
+  assert.strictEqual(app.$('#input').placeholder, 'Message both');
+  let users = [...app.d.querySelectorAll('.msg.user')];
+  const q = users[1].querySelector('.quote');
+  assert(q && q.classList.contains('q-claude') && q.textContent === 'ClaudePlan A: short intro.', q && q.textContent);
+  assert.strictEqual(users[1].querySelector('.bubble').textContent, 'ClaudePlan A: short intro.more on that');
+  bots = [...app.d.querySelectorAll('.msg.bot')];
+  const lastBot = bots[bots.length - 1];
+  assert(!lastBot.querySelector('.tag'), 'no "Asked ChatGPT"');
+  assert(lastBot.querySelector('.note').textContent.includes("ChatGPT didn't answer, because you replied to Claude only"));
+  // reply to ChatGPT with the Reply button; ChatGPT sees which message, and Claude's message is labelled for it
+  click(app, bots[1].querySelector('[data-act=reply]'));
+  assert.strictEqual(app.$('#reply-who').textContent, 'Replying to ChatGPT');
+  replies.openai.push('Plan B, with 5 items.\n[DONE]');
+  type(app, 'expand'); submit(app);
+  await waitFor(() => !app.$('#send').classList.contains('stop'));
+  assert.strictEqual(f.calls.length, 4);
+  assert(f.calls[3].url.includes('openai'));
+  const inp = f.calls[3].body.input;
+  assert(inp.some(x => x.content === '[User] (Replying to your message: "Plan B: a list.")\nexpand'));
+  assert(inp.some(x => x.content === '[User] (Replying to Claude\'s message: "Plan A: short intro.")\nmore on that'));
+  // Try again still goes to ChatGPT alone
+  replies.openai.push('Plan B, take two.\n[DONE]');
+  bots = [...app.d.querySelectorAll('.msg.bot')];
+  click(app, bots[bots.length - 1].querySelector('[data-act=redo]'));
+  await waitFor(() => !app.$('#send').classList.contains('stop'));
+  assert.strictEqual(f.calls.length, 5);
+  assert(f.calls[4].url.includes('openai'));
+  // reply to your own message: both answer as usual
+  users = [...app.d.querySelectorAll('.msg.user')];
+  click(app, users[0].querySelector('[data-act=reply]'));
+  assert.strictEqual(app.$('#reply-who').textContent, 'Replying to yourself');
+  assert.strictEqual(app.$('#reply-only').textContent, 'Both will answer.');
+  assert.strictEqual(app.$('#input').placeholder, 'Message both');
+  replies.claude.push('Both plans, merged.\n[DONE]');
+  replies.openai.push('Both plans, merged.\n[DONE]');
+  type(app, 'merge them'); submit(app);
+  await waitFor(() => !app.$('#send').classList.contains('stop'));
+  assert.strictEqual(f.calls.length, 7, 'one answers, the other checks');
+  const own = f.calls[5].url.includes('anthropic') ? f.calls[5].body.messages.flatMap(m => m.content.map(b => b.text)) : f.calls[5].body.input.map(x => x.content);
+  assert(own.includes('[User] (Replying to their own earlier message: "Two plans please")\nmerge them'), JSON.stringify(own));
+  // cancel a reply; Back and Escape close the menu first
+  bots = [...app.d.querySelectorAll('.msg.bot')];
+  click(app, bots[0].querySelector('[data-act=reply]'));
+  click(app, app.$('#reply-x'));
+  assert(app.$('#replybar').hidden);
+  bots[0].querySelector('.bubble').dispatchEvent(new app.w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  app.d.dispatchEvent(new app.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert(app.$('#msgmenu').hidden && !app.d.querySelector('.held'));
+  const firstBot = () => app.d.querySelector('.msg.bot');
+  click(app, firstBot().querySelector('[data-act=reply]'));
+  assert(!app.$('#replybar').hidden);
+  click(app, app.$('#tab-tasks'));
+  assert(app.$('#replybar').hidden, 'no reply bar on Tasks');
+  click(app, app.$('#tab-duet'));
+  assert(!app.$('#replybar').hidden, 'the reply waits in Both');
+  click(app, app.$('#reply-x'));
+  // a reply waits for its own chat: a new chat doesn't carry it
+  click(app, firstBot().querySelector('[data-act=reply]'));
+  assert(!app.$('#replybar').hidden);
+  click(app, app.$('#btn-new'));
+  assert(app.$('#replybar').hidden);
+  // the one-on-one tabs have no Reply and no menu
+  click(app, app.$('#tab-claude'));
+  assert(!app.d.querySelector('[data-act=reply]'));
+  // reload keeps the quotes
+  const again = boot(makeFetch(() => ({ chunks: [] })), Object.assign(app.dump(), { 'duo.v1.settings': JSON.stringify(Object.assign(JSON.parse(app.dump()['duo.v1.settings']), { tab: 'duet' })) }));
+  click(again, again.$('#btn-chats'));
+  click(again, again.$('#chat-list li[data-id]'));
+  assert.strictEqual(again.d.querySelectorAll('.msg.user .quote').length, 3);
+  assert.deepStrictEqual(app.errors, []);
+  assert.deepStrictEqual(again.errors, []);
+});
+
 test('both: needs both keys, stop ends the whole exchange, errors offer Try again, dark mode setting', async () => {
   let slow = true, fail = false;
   const f = makeFetch(url => {
@@ -673,7 +780,7 @@ test('both: needs both keys, stop ends the whole exchange, errors offer Try agai
   assert.deepStrictEqual(app.errors, []);
 });
 
-test('tasks tab and usage: AIs fill the board, you change it, they see it; usage and limits show', async () => {
+test('tasks tab: AIs fill the board, you change it, they see it; the usage screen is gone', async () => {
   const replies = { claude: [], openai: [] };
   const f = makeFetch(url => {
     const who = url.includes('anthropic') ? 'claude' : 'openai';
@@ -682,7 +789,9 @@ test('tasks tab and usage: AIs fill the board, you change it, they see it; usage
       ? { chunks: sse(claudeEvents(text, { model: 'claude-opus-5-5', input: 100, cacheRead: 2000, cacheWrite: 50, output: 40 })), headers: { 'anthropic-ratelimit-requests-limit': '50', 'anthropic-ratelimit-requests-remaining': '49' } }
       : { chunks: sse(openaiEvents(text, { model: 'gpt-6.3-astra', input: 300, cached: 0, output: 20 })) };
   });
-  const app = boot(f, { 'duo.v1.settings': JSON.stringify({ tab: 'duet', claude: { key: 'sk-ant-a' }, openai: { key: 'sk-b' } }) });
+  const app = boot(f, { 'duo.v1.settings': JSON.stringify({ tab: 'duet', claude: { key: 'sk-ant-a' }, openai: { key: 'sk-b' } }), 'duo.v1.usage': '{"days":{}}', 'duo.v1.limits': '{}' });
+  assert(!app.$('#btn-usage') && !app.$('#usage') && !app.d.body.textContent.includes('Usage'), 'no usage screen');
+  assert(!('duo.v1.usage' in app.dump()) && !('duo.v1.limits' in app.dump()), 'old usage count cleared');
   assert.deepStrictEqual([...app.d.querySelectorAll('#tabs [role=tab]')].map(b => b.children[1].textContent), ['Claude', 'Both', 'ChatGPT', 'Tasks']);
   assert(app.$('#tab-tasks .count').hidden);
   replies.claude.push('Plan below.\n[TASK NEW @claude] Draft the schedule\n[TASK NEW @chatgpt] Make a thumbnail idea\n[TASK 1 DOING]\n[TO CHATGPT]');
@@ -726,22 +835,7 @@ test('tasks tab and usage: AIs fill the board, you change it, they see it; usage
   assert(last[last.length - 1].text.includes('#3 [todo] @claude Test the mic'));
   assert(!last[last.length - 1].cache_control && last[last.length - 2].cache_control);
   assert.strictEqual(app.$('#tab-tasks .count').hidden, true, 'nothing open');
-  // usage sheet
-  click(app, app.$('#btn-usage'));
-  assert(!app.$('#usage').hidden);
-  const ug = app.d.querySelectorAll('#usage .group');
-  assert(ug[0].textContent.includes('2 answers today') || ug[0].textContent.includes('3 answers today'));
-  assert(/under \$0\.01|about \$0\.0\d/.test(ug[0].querySelector('.cost').textContent), ug[0].querySelector('.cost').textContent);
-  assert(ug[0].textContent.includes('49 of 50 left'));
-  assert(ug[1].textContent.includes('price not known'), 'GPT-6.3 Astra has no price here');
-  assert(ug[1].textContent.includes("They'll show here after") || ug[1].textContent.includes('sends these'));
-  assert(app.$('#usage .callout').textContent.includes("can't see how much credit"));
-  click(app, app.$('#usage .seg [data-span=all]'));
-  assert.strictEqual(JSON.parse(app.dump()['duo.v1.settings']).usageSpan, 'all');
-  click(app, app.$('#usage-reset')); click(app, app.$('#confirm-yes')); await sleep(5);
-  assert(app.$('#usage .group').textContent.includes('nothing yet'));
   // deleting the chat removes its tasks
-  click(app, app.$('#usage [data-close]'));
   click(app, app.$('#btn-chats'));
   click(app, app.$('#chat-list .del')); click(app, app.$('#confirm-yes')); await sleep(5);
   assert.strictEqual(JSON.parse(app.dump()['duo.v1.tasks']).items.length, 0);
