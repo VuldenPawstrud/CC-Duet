@@ -82,7 +82,9 @@
       keyStart: 'sk-ant-',
       keyHelp: 'https://platform.claude.com/docs/en/get-api-key',
       keyHelpText: 'Get a Claude API key',
-      billingPlace: 'the Claude Console (platform.claude.com)'
+      billingPlace: 'the Claude Console (platform.claude.com)',
+      billingUrl: 'https://platform.claude.com/settings/billing',
+      billingLabel: 'Claude Console billing'
     },
     openai: {
       id: 'openai', name: 'ChatGPT', company: 'OpenAI',
@@ -96,13 +98,16 @@
       keyStart: 'sk-',
       keyHelp: 'https://platform.openai.com/api-keys',
       keyHelpText: 'Get an OpenAI API key',
-      billingPlace: 'the OpenAI platform (platform.openai.com)'
+      billingPlace: 'the OpenAI platform (platform.openai.com)',
+      billingUrl: 'https://platform.openai.com/settings/organization/billing/overview',
+      billingLabel: 'OpenAI billing'
     }
   };
   const IDS = ['claude', 'openai'];
-  // Tabs in the order they sit on screen. "duet" is the shared chat where both answer.
-  const TABS = ['claude', 'duet', 'openai'];
-  const TAB_NAME = { claude: 'Claude', openai: 'ChatGPT', duet: 'Both' };
+  // Tabs in the order they sit on screen. "duet" is the shared chat where both answer; "tasks" is their shared task board.
+  const TABS = ['claude', 'duet', 'openai', 'tasks'];
+  const CHAT_TABS = ['claude', 'duet', 'openai'];
+  const TAB_NAME = { claude: 'Claude', openai: 'ChatGPT', duet: 'Both', tasks: 'Tasks' };
   const other = who => (who === 'claude' ? 'openai' : 'claude');
 
   // Claude models that accept server-side refusal fallbacks.
@@ -116,7 +121,7 @@
   }
 
   /* ---------- the shared "Both" chat ---------- */
-  const TAG_WORDS = ['DONE', 'PASS', 'ASK USER', 'TO CLAUDE', 'TO CHATGPT'];
+  const TAG_WORDS = ['DONE', 'PASS', 'ASK USER', 'TO CLAUDE', 'TO CHATGPT', 'TASK'];
   const TAG_TEXT = { done: '[DONE]', pass: '[PASS]', ask: '[ASK USER]', claude: '[TO CLAUDE]', openai: '[TO CHATGPT]' };
 
   function duetSystem(who) {
@@ -136,7 +141,12 @@ End every reply with exactly one of these tags on its own last line:
 [DONE] when nothing more is needed from you for now.
 [ASK USER] when you need the user's answer or choice before anyone goes on. Put your question just above the tag.
 [TO ${THEM}] when you want ${them} to answer you or take a part next.
-When the app asks you to check ${them}'s answer and you have nothing important to add, reply with only [PASS].`;
+When the app asks you to check ${them}'s answer and you have nothing important to add, reply with only [PASS].
+Shared task board: the app keeps a task list for this chat and shows it to you at the end as "[App] Task board". The user can see and change it too. Use it so nobody does the same work twice:
+- Before you start on something, look at the board. Don't take a task that ${them} is doing or has done.
+- For work with several steps, add tasks with a line like [TASK NEW @claude] Short task name (owners: @claude, @chatgpt, @user, @anyone).
+- Update a task with [TASK 3 DOING] or [TASK 3 DONE], or hand it over with [TASK 3 @${who === 'claude' ? 'chatgpt' : 'claude'}].
+- Put each task line on its own line, just above your final tag. The app hides these lines and shows them as small notes. Skip tasks for quick questions.`;
   }
 
   // Reads the tag at the end of a reply in the shared chat. Returns the reply without it.
@@ -166,27 +176,216 @@ When the app asks you to check ${them}'s answer and you have nothing important t
   }
 
   // The shared chat as one AI sees it: its own replies as its turns, everyone else's as labelled user turns.
-  function duetHistory(messages, who, mode) {
+  // Each message stays its own block, so earlier turns stay byte-for-byte the same and can be read from the cache.
+  // Notes from the app ([App] ...) change every time, so they are marked and always go last.
+  function duetHistory(messages, who, mode, board) {
     const name = { claude: 'Claude', openai: 'ChatGPT' };
     const out = [];
-    const add = (role, text) => {
+    const add = (role, text, app) => {
       const last = out[out.length - 1];
-      if (last && last.role === role) last.content += '\n\n' + text; else out.push({ role, content: text });
+      const block = app ? { text, app: true } : { text };
+      if (last && last.role === role) last.blocks.push(block); else out.push({ role, blocks: [block] });
     };
     for (const m of messages) {
       if (m.pending) continue;
       if (m.role === 'user') { const t = (m.content || '').trim(); if (t) add('user', '[User] ' + t); continue; }
       if (m.role !== 'assistant' || m.error || m.pass || !(m.content || '').trim()) continue;
+      const ops = m.opsText ? '\n' + m.opsText : '';
       const tag = m.tag && TAG_TEXT[m.tag] ? '\n' + TAG_TEXT[m.tag] : '';
-      if (m.who === who) add('assistant', m.content.trim() + tag);
-      else add('user', `[${name[m.who] || 'AI'}] ` + m.content.trim() + tag);
+      if (m.who === who) add('assistant', m.content.trim() + ops + tag);
+      else add('user', `[${name[m.who] || 'AI'}] ` + m.content.trim() + ops + tag);
     }
     while (out.length && out[0].role !== 'user') out.shift();
     const them = name[other(who)];
-    if (mode === 'check') add('user', `[App] ${them} answered above. Only add what's missing or fix what's wrong. If there's nothing important to add, reply with only [PASS].`);
-    else if (mode === 'reply') add('user', `[App] ${them} handed this to you. Reply to them and the user.`);
-    else if (out.length && out[out.length - 1].role !== 'user') add('user', '[App] Please go on.');
+    if (mode === 'check') add('user', `[App] ${them} answered above. Only add what's missing or fix what's wrong. If there's nothing important to add, reply with only [PASS].`, true);
+    else if (mode === 'reply') add('user', `[App] ${them} handed this to you. Reply to them and the user.`, true);
+    else if (out.length && out[out.length - 1].role !== 'user') add('user', '[App] Please go on.', true);
+    if (board && out.length) add('user', board, true);
     return out;
+  }
+
+  // Claude: one message per speaker with a text block per turn, and a cache mark on the last turn that will
+  // still be there next time (so not on an [App] note).
+  function toClaudeMessages(hist) {
+    const msgs = hist.map(h => ({ role: h.role, content: h.blocks.map(b => ({ type: 'text', text: b.text })) }));
+    for (let i = hist.length - 1, done = false; i >= 0 && !done; i--) {
+      for (let j = hist[i].blocks.length - 1; j >= 0; j--) {
+        if (!hist[i].blocks[j].app) { msgs[i].content[j].cache_control = { type: 'ephemeral' }; done = true; break; }
+      }
+    }
+    return msgs;
+  }
+  // ChatGPT: one input item per turn, in order. OpenAI caches the shared start of a request by itself.
+  function toOpenAIInput(hist) {
+    const out = [];
+    for (const h of hist) for (const b of h.blocks) out.push({ role: h.role, content: b.text });
+    return out;
+  }
+
+  /* ---------- the shared task board ---------- */
+  const OWNERS = ['anyone', 'claude', 'openai', 'user'];
+  const OWNER_NAME = { anyone: 'Anyone', claude: 'Claude', openai: 'ChatGPT', user: 'You' };
+  const OWNER_TAG = { anyone: 'anyone', claude: 'claude', openai: 'chatgpt', user: 'user' };
+  const STATUSES = ['todo', 'doing', 'done'];
+  function ownerFrom(word) {
+    const w = String(word || '').toLowerCase().replace(/^@/, '');
+    if (/^claude$/.test(w)) return 'claude';
+    if (/^(chat\s?gpt|gpt|openai)$/.test(w)) return 'openai';
+    if (/^(user|you|me)$/.test(w)) return 'user';
+    if (/^(anyone|any|both|either|all)$/.test(w)) return 'anyone';
+    return null;
+  }
+  // Pulls [TASK ...] lines out of a reply. Returns the reply without them and the changes they ask for.
+  function parseTaskOps(text) {
+    const ops = [], lines = [], kept = [];
+    for (const line of String(text || '').split('\n')) {
+      const m = line.match(/^\s*\[\s*TASK\s+([^\]]*)\]\s*(.*)$/i);
+      if (!m) { kept.push(line); continue; }
+      const words = m[1].trim().split(/\s+/), rest = m[2].trim();
+      lines.push(line.trim());
+      if (/^new$/i.test(words[0])) {
+        const owner = (words[1] && ownerFrom(words[1])) || 'anyone';
+        const t = rest.replace(/\s+/g, ' ').slice(0, 200);
+        if (t) ops.push({ op: 'new', owner, text: t });
+        continue;
+      }
+      const n = parseInt(String(words[0]).replace(/^#/, ''), 10);
+      if (!(n > 0)) continue;
+      for (const w of words.slice(1)) {
+        const st = w.toLowerCase();
+        if (STATUSES.includes(st)) ops.push({ op: 'status', n, status: st });
+        else if (/^@/.test(w) && ownerFrom(w)) ops.push({ op: 'owner', n, owner: ownerFrom(w) });
+      }
+    }
+    return { text: kept.join('\n').replace(/\n{3,}/g, '\n\n').trim(), ops, opsText: lines.join('\n') };
+  }
+  // While a reply streams: hide task lines and a tag that is still being typed.
+  const streamView = text => hideTag(String(text || '').replace(/^[ \t]*\[\s*TASK\b[^\n]*(\n|$)/gim, '').replace(/\s+$/, ''));
+
+  // Applies a reply's task changes to the board. Returns what actually changed, for the little notes under the reply.
+  function applyTaskOps(board, chatId, ops, by) {
+    const done = [];
+    const mine = () => board.items.filter(t => t.chat === chatId);
+    for (const o of ops) {
+      if (o.op === 'new') {
+        if (mine().some(t => t.status !== 'done' && t.text.toLowerCase() === o.text.toLowerCase())) continue; // already on the board
+        const n = (board.next[chatId] || mine().reduce((a, t) => Math.max(a, t.n), 0)) + 1;
+        board.next[chatId] = n;
+        board.items.push({ id: chatId + ':' + n, chat: chatId, n, text: o.text, owner: o.owner, status: 'todo', by, at: Date.now() });
+        done.push({ op: 'new', n, text: o.text, owner: o.owner });
+        continue;
+      }
+      const t = mine().find(x => x.n === o.n);
+      if (!t) continue;
+      if (o.op === 'status' && t.status !== o.status) { t.status = o.status; t.at = Date.now(); done.push({ op: 'status', n: t.n, status: o.status, text: t.text }); }
+      if (o.op === 'owner' && t.owner !== o.owner) { t.owner = o.owner; t.at = Date.now(); done.push({ op: 'owner', n: t.n, owner: o.owner, text: t.text }); }
+    }
+    return done;
+  }
+  // The board as the AIs see it, at the very end of what they're sent.
+  function boardNote(items) {
+    if (!items.length) return '[App] Task board for this chat: empty.';
+    return '[App] Task board for this chat:\n' + items.slice().sort((a, b) => a.n - b.n)
+      .map(t => `#${t.n} [${t.status}] @${OWNER_TAG[t.owner] || 'anyone'} ${t.text}`).join('\n');
+  }
+
+  /* ---------- usage, cost and rate limits ---------- */
+  // US dollars per million tokens: [input, output, cache read, cache write]. Taken from Anthropic's and OpenAI's
+  // public price pages in December 2026. null means not known here, so that part isn't priced.
+  const PRICES = {
+    'claude-opus-5-5': [4, 20, 0.20, 5],
+    'claude-sonnet-5-5': [2, 10, 0.10, 2.5],
+    'claude-fable-5-2': [8, 40, 0.20, 10],
+    'claude-haiku-5-5': [0.10, 0.50, null, null],
+    'gpt-6.2-sol': [2, 10, 0.10, 0],
+    'gpt-6.1-sol': [2, 10, 0.10, 0],
+    'gpt-6.2-astra': [8, 40, 0.40, 0],
+    'gpt-6-astra': [10, 50, 1, 0]
+  };
+  const priceFor = model => {
+    const id = String(model || '');
+    if (PRICES[id]) return PRICES[id];
+    const k = Object.keys(PRICES).find(x => id.startsWith(x + '-2'));
+    return k ? PRICES[k] : null;
+  };
+  // row: [input, output, cache read, cache write, replies]. Returns { usd, partial } or null if the model has no price.
+  function costOf(model, row) {
+    const pr = priceFor(model);
+    if (!pr) return null;
+    let usd = 0, partial = false;
+    for (let i = 0; i < 4; i++) {
+      if (!row[i]) continue;
+      if (pr[i] == null) { partial = true; continue; }
+      usd += row[i] * pr[i] / 1e6;
+    }
+    return { usd, partial };
+  }
+  // Money the cache saved: cache reads cost less than sending the same tokens fresh.
+  function cacheSaved(model, row) {
+    const pr = priceFor(model);
+    if (!pr || pr[2] == null || !row[2]) return 0;
+    return row[2] * (pr[0] - pr[2]) / 1e6;
+  }
+  const dayKey = d => { d = d ? new Date(d) : new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  function addUsage(book, p, u, when) {
+    const day = dayKey(when);
+    const d = book.days[day] || (book.days[day] = {});
+    const k = p + '|' + (u.model || '?');
+    const r = d[k] || (d[k] = [0, 0, 0, 0, 0]);
+    r[0] += u.input || 0; r[1] += u.output || 0; r[2] += u.cacheRead || 0; r[3] += u.cacheWrite || 0; r[4] += 1;
+    const keys = Object.keys(book.days).sort();
+    while (keys.length > 400) delete book.days[keys.shift()];
+    return book;
+  }
+  // Adds up the book from a day on ('' = everything). Gives per company: models -> row, and a total row.
+  function sumUsage(book, from) {
+    const out = { claude: { models: {}, total: [0, 0, 0, 0, 0] }, openai: { models: {}, total: [0, 0, 0, 0, 0] } };
+    for (const [day, d] of Object.entries(book.days || {})) {
+      if (from && day < from) continue;
+      for (const [k, r] of Object.entries(d)) {
+        const [p, model] = k.split('|');
+        if (!out[p]) continue;
+        const m = out[p].models[model] || (out[p].models[model] = [0, 0, 0, 0, 0]);
+        for (let i = 0; i < 5; i++) { m[i] += r[i] || 0; out[p].total[i] += r[i] || 0; }
+      }
+    }
+    return out;
+  }
+  // "1m30s", "6m0s", "20ms", "2.5s" -> milliseconds (OpenAI's reset format).
+  function parseDuration(s) {
+    s = String(s || '').trim();
+    if (!s) return null;
+    if (/^\d+(\.\d+)?$/.test(s)) return parseFloat(s) * 1000;
+    let ms = 0, any = false;
+    s.replace(/(\d+(?:\.\d+)?)(ms|h|m|s)/g, (_, n, u) => { any = true; ms += parseFloat(n) * (u === 'h' ? 3600e3 : u === 'm' ? 60e3 : u === 's' ? 1e3 : 1); return ''; });
+    return any ? ms : null;
+  }
+  // Rate-limit headers from a reply. Both companies send these with every answer; the browser may hide them.
+  function readLimits(p, headers, now) {
+    now = now || Date.now();
+    const get = k => { try { return headers && headers.get ? headers.get(k) : null; } catch (e) { return null; } };
+    const num = v => (v == null || v === '' || isNaN(+v) ? null : +v);
+    const rows = [];
+    if (p === 'claude') {
+      const kinds = [['requests', 'Requests'], ['input-tokens', 'Tokens sent'], ['output-tokens', 'Tokens back'], ['tokens', 'Tokens']];
+      for (const [k, label] of kinds) {
+        const limit = num(get(`anthropic-ratelimit-${k}-limit`)), remaining = num(get(`anthropic-ratelimit-${k}-remaining`));
+        if (limit == null && remaining == null) continue;
+        if (k === 'tokens' && rows.some(r => r.kind !== 'requests')) continue;
+        const r = Date.parse(get(`anthropic-ratelimit-${k}-reset`) || '');
+        rows.push({ kind: k, label, limit, remaining, reset: isNaN(r) ? null : r });
+      }
+    } else {
+      for (const [k, label] of [['requests', 'Requests'], ['tokens', 'Tokens']]) {
+        const limit = num(get(`x-ratelimit-limit-${k}`)), remaining = num(get(`x-ratelimit-remaining-${k}`));
+        if (limit == null && remaining == null) continue;
+        const d = parseDuration(get(`x-ratelimit-reset-${k}`));
+        rows.push({ kind: k, label, limit, remaining, reset: d == null ? null : now + d });
+      }
+    }
+    const ra = num(get('retry-after'));
+    if (!rows.length && ra == null) return null;
+    return { at: now, rows, retryAfter: ra };
   }
 
   // Who answers first: the one the user names, or else they take turns.
@@ -209,7 +408,7 @@ When the app asks you to check ${them}'s answer and you have nothing important t
       catch (e) { mem[k] = v; if (typeof toast === 'function') toast('Could not save. Your phone may be out of space.'); }
     }
   };
-  const K = { settings: 'duo.v1.settings', chats: p => 'duo.v1.chats.' + p, draft: p => 'duo.v1.draft.' + p };
+  const K = { settings: 'duo.v1.settings', chats: p => 'duo.v1.chats.' + p, draft: p => 'duo.v1.draft.' + p, tasks: 'duo.v1.tasks', usage: 'duo.v1.usage', limits: 'duo.v1.limits' };
 
   /* ---------- pure helpers (also used by the tests) ---------- */
   function esc(s) {
@@ -428,7 +627,11 @@ When the app asks you to check ${them}'s answer and you have nothing important t
   }
 
   /* ---------- API calls ---------- */
-  async function callClaude({ key, model, messages, signal, onText, system }) {
+  // onUsage gets the tokens this reply used (also when it stops early); onLimits gets the rate-limit headers.
+  async function callClaude({ key, model, messages, signal, onText, system, onUsage, onLimits }) {
+    // Cache what's sent so the next turn reads it back for less. When a turn already carries its own
+    // cache mark (the Both tab), that mark is used instead.
+    const marked = (messages || []).some(m => Array.isArray(m.content) && m.content.some(b => b && b.cache_control));
     const send = async useFallbacks => {
       const headers = {
         'content-type': 'application/json',
@@ -437,6 +640,7 @@ When the app asks you to check ${them}'s answer and you have nothing important t
         'anthropic-dangerous-direct-browser-access': 'true'
       };
       const body = { model, max_tokens: 16000, stream: true, system: system || systemPrompt('claude'), messages };
+      if (!marked) body.cache_control = { type: 'ephemeral' };
       if (useFallbacks) { headers['anthropic-beta'] = 'server-side-fallback-2026-07-01'; body.fallbacks = 'default'; }
       return netFetch(BASES.claude + '/v1/messages', { method: 'POST', signal, headers, body: JSON.stringify(body) });
     };
@@ -446,42 +650,76 @@ When the app asks you to check ${them}'s answer and you have nothing important t
       const peek = await res.clone().text().catch(() => '');
       if (/fallback|anthropic-beta|beta/i.test(peek)) res = await send(false);
     }
+    if (onLimits) { const l = readLimits('claude', res.headers); if (l) onLimits(l); }
     if (!res.ok) throw await httpError('claude', res, model);
-    let stop = null;
-    await readSSE(res, (ev, data) => {
-      let j;
-      try { j = JSON.parse(data); } catch (e) { return; }
-      if (j.type === 'content_block_delta' && j.delta && j.delta.type === 'text_delta') onText(j.delta.text);
-      else if (j.type === 'message_delta' && j.delta && j.delta.stop_reason) stop = j.delta.stop_reason;
-      else if (j.type === 'error') {
-        const e = j.error || {};
-        throw new ApiError(explain('claude', { status: e.type === 'overloaded_error' ? 529 : 500, type: e.type, message: e.message, model }));
-      }
-    });
+    let stop = null, seen = false;
+    const u = { model, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+    const take = us => {
+      if (!us) return;
+      seen = true;
+      if (us.input_tokens != null) u.input = us.input_tokens;
+      if (us.output_tokens != null) u.output = us.output_tokens;
+      if (us.cache_read_input_tokens != null) u.cacheRead = us.cache_read_input_tokens;
+      if (us.cache_creation_input_tokens != null) u.cacheWrite = us.cache_creation_input_tokens;
+    };
+    try {
+      await readSSE(res, (ev, data) => {
+        let j;
+        try { j = JSON.parse(data); } catch (e) { return; }
+        if (j.type === 'content_block_delta' && j.delta && j.delta.type === 'text_delta') onText(j.delta.text);
+        else if (j.type === 'message_start' && j.message) { if (j.message.model) u.model = j.message.model; take(j.message.usage); }
+        else if (j.type === 'message_delta') { if (j.delta && j.delta.stop_reason) stop = j.delta.stop_reason; take(j.usage); }
+        else if (j.type === 'error') {
+          const e = j.error || {};
+          throw new ApiError(explain('claude', { status: e.type === 'overloaded_error' ? 529 : 500, type: e.type, message: e.message, model }));
+        }
+      });
+    } finally {
+      if (seen && onUsage) { try { onUsage(u); } catch (e) { /* counting never breaks a reply */ } }
+    }
     if (stop === 'max_tokens') return { note: 'This reply hit the length limit and stopped early.' };
     if (stop === 'refusal') return { note: 'Claude stopped this reply because of its safety rules.' };
     return { note: null };
   }
 
-  async function callOpenAI({ key, model, messages, signal, onText, system }) {
+  // cacheKey groups one chat's requests so OpenAI's own caching finds the earlier part of the chat.
+  async function callOpenAI({ key, model, messages, signal, onText, system, cacheKey, onUsage, onLimits }) {
+    const body = { model, instructions: system || systemPrompt('openai'), input: messages, stream: true, store: false };
+    if (cacheKey) body.prompt_cache_key = String(cacheKey).slice(0, 64);
     const res = await netFetch(BASES.openai + '/v1/responses', {
       method: 'POST', signal,
       headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
-      body: JSON.stringify({ model, instructions: system || systemPrompt('openai'), input: messages, stream: true, store: false })
+      body: JSON.stringify(body)
     });
+    if (onLimits) { const l = readLimits('openai', res.headers); if (l) onLimits(l); }
     if (!res.ok) throw await httpError('openai', res, model);
-    let note = null;
+    let note = null, seen = false;
+    const u = { model, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+    const take = r => {
+      const us = r && r.usage;
+      if (r && r.model) u.model = r.model;
+      if (!us) return;
+      seen = true;
+      const cached = (us.input_tokens_details && us.input_tokens_details.cached_tokens) || 0;
+      u.cacheRead = cached;
+      u.input = Math.max(0, (us.input_tokens || 0) - cached);
+      u.output = us.output_tokens || 0;
+    };
+    try {
     await readSSE(res, (ev, data) => {
       if (data === '[DONE]') return;
       let j;
       try { j = JSON.parse(data); } catch (e) { return; }
       const t = j.type || ev;
       if (t === 'response.output_text.delta' || t === 'response.refusal.delta') { if (typeof j.delta === 'string') onText(j.delta); }
+      else if (t === 'response.completed') take(j.response);
       else if (t === 'response.incomplete') {
+        take(j.response);
         const why = j.response && j.response.incomplete_details && j.response.incomplete_details.reason;
         note = why === 'max_output_tokens' ? 'This reply hit the length limit and stopped early.'
           : why === 'content_filter' ? 'ChatGPT stopped this reply because of its safety rules.' : 'This reply stopped early.';
       } else if (t === 'response.failed') {
+        take(j.response);
         const e = (j.response && j.response.error) || {};
         throw new ApiError(explain('openai', { status: 500, code: e.code, message: e.message, model }));
       } else if (t === 'error') {
@@ -491,6 +729,9 @@ When the app asks you to check ${them}'s answer and you have nothing important t
         throw new ApiError(explain('openai', { status, code, type: e.type, message: e.message, model }));
       }
     });
+    } finally {
+      if (seen && onUsage) { try { onUsage(u); } catch (e) { /* counting never breaks a reply */ } }
+    }
     return { note };
   }
 
@@ -515,7 +756,8 @@ When the app asks you to check ${them}'s answer and you have nothing important t
   const CALL = { claude: callClaude, openai: callOpenAI };
 
   /* ---------- tests reach the pure parts here; the browser goes on below ---------- */
-  const api = { md, esc, inline, apiMessages, readSSE, explain, callClaude, callOpenAI, listModels, PROVIDERS, BASES, duetSystem, parseTag, hideTag, duetHistory, pickLead };
+  const api = { md, esc, inline, apiMessages, readSSE, explain, callClaude, callOpenAI, listModels, PROVIDERS, BASES, duetSystem, parseTag, hideTag, duetHistory, pickLead,
+    toClaudeMessages, toOpenAIInput, parseTaskOps, applyTaskOps, boardNote, streamView, PRICES, priceFor, costOf, cacheSaved, addUsage, sumUsage, dayKey, parseDuration, readLimits };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof document === 'undefined') return;
   window.__duo = api;
@@ -531,7 +773,7 @@ When the app asks you to check ${them}'s answer and you have nothing important t
   applyTheme();
 
   const data = {};
-  for (const p of TABS) {
+  for (const p of CHAT_TABS) {
     const d = store.get(K.chats(p), null) || { chats: [], current: null };
     if (!Array.isArray(d.chats)) d.chats = [];
     for (const c of d.chats) {
@@ -547,13 +789,30 @@ When the app asks you to check ${them}'s answer and you have nothing important t
     if (!d.chats.some(c => c.id === d.current)) d.current = null;
     data[p] = d;
   }
-  const running = { claude: null, openai: null, duet: null };
+  const running = { claude: null, openai: null, duet: null, tasks: null };
   let tab = settings.tab;
+
+  // The shared task board, the usage book and the latest rate limits, all kept on this phone.
+  const board = store.get(K.tasks, null) || {};
+  if (!Array.isArray(board.items)) board.items = [];
+  board.items = board.items.filter(t => t && typeof t.text === 'string' && t.n > 0);
+  for (const t of board.items) { if (!OWNERS.includes(t.owner)) t.owner = 'anyone'; if (!STATUSES.includes(t.status)) t.status = 'todo'; }
+  if (!board.next || typeof board.next !== 'object') board.next = {};
+  const saveBoard = () => store.set(K.tasks, board);
+  const usage = store.get(K.usage, null) || {};
+  if (!usage.days || typeof usage.days !== 'object') usage.days = {};
+  const limits = store.get(K.limits, null) || {};
+  const track = p => ({
+    onUsage: u => { addUsage(usage, p, u); store.set(K.usage, usage); if (openSheet === 'usage') renderUsage(); },
+    onLimits: l => { limits[p] = Object.assign({ model: settings[p].model }, l); store.set(K.limits, limits); if (openSheet === 'usage') renderUsage(); }
+  });
+  const chatTasks = id => board.items.filter(t => t.chat === id);
+  const openCount = () => board.items.filter(t => t.status !== 'done').length;
 
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const saveSettings = () => store.set(K.settings, settings);
   const saveChats = p => store.set(K.chats(p), data[p]);
-  const current = p => data[p].chats.find(c => c.id === data[p].current) || null;
+  const current = p => (data[p] ? data[p].chats.find(c => c.id === data[p].current) || null : null);
 
   /* ---------- small UI helpers ---------- */
   let toastTimer = null;
@@ -606,7 +865,7 @@ When the app asks you to check ${them}'s answer and you have nothing important t
     const who = m.who || p;
     const P = PROVIDERS[who] || PROVIDERS.claude;
     if (m.pass && !m.pending) return `<div class="msg bot pass" data-i="${i}" data-who="${who}"><span class="mark mark-${who}"></span>${esc(P.name)} had nothing to add.</div>`;
-    const shown = m.who && m.pending ? hideTag(m.content) : m.content;
+    const shown = m.who && m.pending ? streamView(m.content) : m.content;
     let inner = '';
     if (shown) inner += md(shown);
     if (m.pending && !m.content) inner += '<span class="typing" aria-label="Thinking"><i></i><i></i><i></i></span>';
@@ -620,24 +879,32 @@ When the app asks you to check ${them}'s answer and you have nothing important t
         `<div class="row">${isLast ? '<button type="button" class="retry" data-act="retry">Try again</button>' : ''}${act}</div></div>`;
     }
     const note = m.note ? `<div class="note">${esc(m.note)}</div>` : '';
+    const ops = m.ops && m.ops.length ? `<div class="ops">${m.ops.map(o => `<button type="button" class="op" data-act="tasks">${esc(opLabel(o))}</button>`).join('')}</div>` : '';
     const tag = m.pending || m.error ? '' : m.tag === 'ask' ? '<div class="tag ask">Waiting for you</div>'
       : (m.tag === 'claude' || m.tag === 'openai') ? `<div class="tag">Asked ${esc(PROVIDERS[m.tag].name)}</div>` : '';
     const tools = !m.pending && m.content ? `<div class="tools"><button type="button" data-act="copy">Copy</button>${isLast && !m.error ? '<button type="button" data-act="redo">Try again</button>' : ''}</div>` : '';
-    return `<div class="msg bot" data-i="${i}" data-who="${who}"><div class="who"><span class="mark mark-${who}"></span>${esc(P.name)}${m.model ? ` <span style="font-weight:400">· ${esc(m.model)}</span>` : ''}</div>${body}${tag}${note}${err}${tools}</div>`;
+    return `<div class="msg bot" data-i="${i}" data-who="${who}"><div class="who"><span class="mark mark-${who}"></span>${esc(P.name)}${m.model ? ` <span style="font-weight:400">· ${esc(m.model)}</span>` : ''}</div>${body}${ops}${tag}${note}${err}${tools}</div>`;
+  }
+
+  function opLabel(o) {
+    const short = t => (t.length > 34 ? t.slice(0, 33) + '…' : t);
+    if (o.op === 'new') return `+ Task ${o.n}: ${short(o.text)}${o.owner !== 'anyone' ? ' · ' + OWNER_NAME[o.owner] : ''}`;
+    if (o.op === 'status') return o.status === 'done' ? `✓ Task ${o.n} done` : o.status === 'doing' ? `Task ${o.n}: working on it` : `Task ${o.n}: back to do`;
+    return `Task ${o.n} → ${OWNER_NAME[o.owner]}`;
   }
 
   function render(stick) {
-    const p = tab, P = PROVIDERS[p], duet = p === 'duet';
+    const p = tab;
+    paintTabs();
+    if (p === 'tasks') return renderTasks(stick);
+    const P = PROVIDERS[p], duet = p === 'duet';
     const keep = stick || nearBottom();
     document.body.dataset.tab = p;
+    $('#btn-chats').hidden = $('#btn-new').hidden = false;
+    $('#who-model').disabled = false;
     $('#who-name').textContent = duet ? 'Claude + ChatGPT' : P.name;
     $('#who-model').textContent = duet ? `${settings.claude.model.replace(/^claude-/, '')} + ${settings.openai.model}` : settings[p].model;
     $('#input').placeholder = duet ? 'Message both' : 'Message ' + P.name;
-    for (const id of TABS) {
-      const b = $('#tab-' + id);
-      b.setAttribute('aria-selected', String(id === p));
-      b.querySelector('.dot').hidden = !(running[id] && id !== p);
-    }
     const meta = document.querySelector('meta[name=theme-color]');
     if (meta) meta.content = p === 'openai' ? '#10a37f' : '#d97757';
 
@@ -662,6 +929,80 @@ When the app asks you to check ${them}'s answer and you have nothing important t
     }
     updateSend();
     if (keep) toBottom();
+  }
+
+  function paintTabs() {
+    for (const id of TABS) {
+      const b = $('#tab-' + id);
+      b.setAttribute('aria-selected', String(id === tab));
+      const dot = b.querySelector('.dot');
+      if (dot) dot.hidden = !(running[id] && id !== tab);
+    }
+    const n = openCount(), c = $('#tab-tasks .count');
+    c.textContent = n > 99 ? '99+' : String(n);
+    c.hidden = !n;
+    $('#tab-tasks').setAttribute('aria-label', n ? `Tasks, ${n} open` : 'Tasks');
+  }
+
+  /* ---------- the Tasks tab ---------- */
+  const STATUS_NAME = { todo: 'To do', doing: 'Working on it', done: 'Done' };
+  // Where tasks you type go: the open Both chat (so both AIs see them), or your own list.
+  function taskTarget() {
+    const t = settings.taskTarget;
+    if (t && data.duet.chats.some(c => c.id === t)) return t;
+    if (t === 'mine') return null;
+    const cur = current('duet');
+    return cur && cur.messages.length ? cur.id : null;
+  }
+  function renderTasks(stick) {
+    document.body.dataset.tab = 'tasks';
+    $('#who-name').textContent = 'Tasks';
+    $('#who-model').textContent = 'Shared by Claude, ChatGPT and you';
+    $('#who-model').disabled = true;
+    $('#btn-chats').hidden = $('#btn-new').hidden = true;
+    $('#input').placeholder = 'Add a task';
+    const meta = document.querySelector('meta[name=theme-color]');
+    if (meta) meta.content = '#5f6ad4';
+    const box = $('#messages');
+    const target = taskTarget();
+    const groups = [];
+    const chats = data.duet.chats.filter(c => c.messages.length);
+    for (const c of chats) {
+      const items = chatTasks(c.id);
+      if (items.length || c.id === target) groups.push({ id: c.id, title: c.title, items });
+    }
+    const mine = chatTasks(null);
+    if (mine.length || target === null) groups.push({ id: null, title: 'Your own list', items: mine });
+    if (!board.items.length) {
+      box.innerHTML = `<div class="empty"><span class="mark mark-tasks big"></span><h2>Tasks</h2><p>When Claude and ChatGPT split up work in the Both tab, their tasks show up here, so neither does the same thing twice.</p><p>You can add your own below. ${target ? `They go into “${esc(chats.find(c => c.id === target).title)}”, where both AIs can see them.` : 'They go into your own list.'}</p></div>`;
+      updateSend();
+      return;
+    }
+    const order = { doing: 0, todo: 1, done: 2 };
+    box.innerHTML = '<div class="tasks">' + groups.map(g => {
+      const open = g.items.filter(t => t.status !== 'done').length;
+      const items = g.items.slice().sort((a, b) => order[a.status] - order[b.status] || a.n - b.n);
+      const here = g.id === target;
+      return `<section class="tgroup${here ? ' here' : ''}" data-chat="${esc(g.id || '')}">
+        <div class="thead"><div class="tt"><span class="t">${esc(g.title)}</span><span class="n">${g.items.length ? `${open} open of ${g.items.length}` : 'No tasks yet'}${here ? ' · new tasks go here' : ''}</span></div>` +
+        (g.id ? `<button type="button" class="small" data-act="open-chat">Open chat</button>` : '') + `</div>
+        <ul>${items.map(t => `<li class="task s-${t.status}" data-id="${esc(t.id)}">
+          <button type="button" class="tick" data-act="status" aria-label="Task ${t.n}: ${STATUS_NAME[t.status]}. Tap to change"><span></span></button>
+          <span class="tx"><span class="num">${t.n}</span>${esc(t.text)}<span class="st">${STATUS_NAME[t.status]}</span></span>
+          <button type="button" class="owner o-${t.owner}" data-act="owner" aria-label="Who does task ${t.n}: ${OWNER_NAME[t.owner]}. Tap to change">${OWNER_NAME[t.owner]}</button>
+          <button type="button" class="icon del" data-act="del" aria-label="Delete task ${t.n}"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+        </li>`).join('')}</ul>` +
+        (!here ? `<button type="button" class="link target" data-act="target">Add new tasks here</button>` : '') + `</section>`;
+    }).join('') + '<p class="fine">Tap the circle to move a task along, and the name to change who does it. Claude and ChatGPT see these changes the next time they answer in that chat.</p></div>';
+    updateSend();
+    if (stick) scroller.scrollTop = 0;
+  }
+  function addUserTask(text) {
+    const chatId = taskTarget();
+    const done = applyTaskOps(board, chatId, [{ op: 'new', owner: 'anyone', text: text.replace(/\s+/g, ' ').slice(0, 200) }], 'user');
+    saveBoard();
+    if (!done.length) toast('That task is already on the list');
+    render();
   }
 
   function markCursor(box) {
@@ -723,6 +1064,13 @@ When the app asks you to check ${them}'s answer and you have nothing important t
     const input = $('#input');
     const text = input.value.trim();
     if (!text) return;
+    if (p === 'tasks') {
+      input.value = '';
+      store.set(K.draft(p), '');
+      autosize();
+      addUserTask(text);
+      return;
+    }
     if (p === 'duet') {
       const missing = IDS.filter(id => !settings[id].key);
       if (missing.length) { toast(`Add your ${missing.map(id => PROVIDERS[id].company).join(' and ')} API key first`); openSettings(missing[0]); return; }
@@ -751,7 +1099,8 @@ When the app asks you to check ${them}'s answer and you have nothing important t
     try {
       for (;;) {
         const model = settings[who].model;
-        const history = duetHistory(chat.messages, who, mode);
+        const hist = duetHistory(chat.messages, who, mode, boardNote(chatTasks(chat.id)));
+        const history = who === 'claude' ? toClaudeMessages(hist) : toOpenAIInput(hist);
         const msg = { role: 'assistant', who, content: '', pending: true, model, at: Date.now() };
         chat.messages.push(msg);
         chat.updated = Date.now();
@@ -761,6 +1110,7 @@ When the app asks you to check ${them}'s answer and you have nothing important t
         try {
           const r = await CALL[who]({
             key: settings[who].key, model, messages: history, system: duetSystem(who), signal: controller.signal,
+            cacheKey: 'ccduet-' + chat.id + '-' + who, ...track(who),
             onText: t => {
               msg.content += t;
               const i = chat.messages.indexOf(msg);
@@ -768,14 +1118,21 @@ When the app asks you to check ${them}'s answer and you have nothing important t
               if (Date.now() - lastSave > 1500) { lastSave = Date.now(); saveChats(p); }
             }
           });
-          const parsed = parseTag(msg.content, who);
+          const tasks = parseTaskOps(msg.content);
+          const parsed = parseTag(tasks.text, who);
           msg.content = parsed.text;
           msg.tag = parsed.tag;
+          if (tasks.ops.length || tasks.opsText) {
+            msg.opsText = tasks.opsText;
+            msg.ops = applyTaskOps(board, chat.id, tasks.ops, who);
+            saveBoard();
+            if (parsed.tag === 'pass' && msg.ops.length) parsed.tag = 'done';
+          }
           if (parsed.tag === 'pass') { msg.pass = true; msg.tag = 'done'; }
           if (r && r.note) { msg.note = r.note; msg.pass = false; }
           ok = true;
         } catch (e) {
-          msg.content = parseTag(msg.content, who).text;
+          msg.content = parseTag(parseTaskOps(msg.content).text, who).text;
           if (e && e.name === 'AbortError') {
             msg.note = msg.content ? 'You stopped this reply.' : 'You stopped this reply before it started.';
           } else if (e instanceof ApiError) {
@@ -825,7 +1182,7 @@ When the app asks you to check ${them}'s answer and you have nothing important t
     let lastSave = Date.now();
     try {
       const r = await CALL[p]({
-        key: settings[p].key, model, messages: history, signal: controller.signal,
+        key: settings[p].key, model, messages: history, signal: controller.signal, cacheKey: 'ccduet-' + chat.id, ...track(p),
         onText: t => {
           msg.content += t;
           const i = chat.messages.indexOf(msg);
@@ -885,7 +1242,7 @@ When the app asks you to check ${them}'s answer and you have nothing important t
   }
   function closeSheets() {
     if (!$('#confirm').hidden) return;
-    for (const id of ['drawer', 'settings']) $('#' + id).hidden = true;
+    for (const id of ['drawer', 'settings', 'usage']) $('#' + id).hidden = true;
     $('#scrim').hidden = true;
     openSheet = null;
   }
@@ -911,9 +1268,66 @@ When the app asks you to check ${them}'s answer and you have nothing important t
     data[p].chats = data[p].chats.filter(x => x.id !== id);
     if (data[p].current === id) data[p].current = null;
     saveChats(p);
+    if (p === 'duet') dropTasks(t => t.chat === id);
     render(true);
     if (openSheet === 'drawer') openDrawer();
   }
+
+  function dropTasks(which) {
+    board.items = board.items.filter(t => !which(t));
+    for (const k of Object.keys(board.next)) if (!board.items.some(t => t.chat === k) && !data.duet.chats.some(c => c.id === k)) delete board.next[k];
+    saveBoard();
+  }
+
+  /* ---------- usage ---------- */
+  const fmtTok = n => n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1).replace(/\.0$/, '') + 'M' : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e4 ? 0 : 1).replace(/\.0$/, '') + 'K' : String(n);
+  const fmtUsd = v => v === 0 ? '$0.00' : v < 0.01 ? 'under $0.01' : '$' + v.toFixed(v < 10 ? 2 : 0);
+  const aboutUsd = v => (v > 0 && v < 0.01 ? 'under $0.01' : 'about ' + fmtUsd(v));
+  const clock = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  function resetText(t) {
+    if (!t) return '';
+    const s = Math.round((t - Date.now()) / 1000);
+    if (s <= 0) return 'full again now';
+    if (s < 90) return `full again in ${s}s`;
+    if (s < 5400) return `full again in ${Math.round(s / 60)} min`;
+    return 'full again at ' + clock(t);
+  }
+  function renderUsage() {
+    const span = settings.usageSpan || 'today';
+    const from = span === 'today' ? dayKey() : span === 'week' ? dayKey(Date.now() - 6 * 864e5) : '';
+    const sums = sumUsage(usage, from);
+    const spanText = { today: 'today', week: 'in the last 7 days', all: 'since you started counting' }[span];
+    for (const b of document.querySelectorAll('#usage .seg button')) b.setAttribute('aria-checked', String(b.dataset.span === span));
+    $('#usage-body').innerHTML = IDS.map(p => {
+      const P = PROVIDERS[p], sum = sums[p], t = sum.total;
+      let usd = 0, partial = false, priced = false, saved = 0;
+      const rows = Object.entries(sum.models).sort((a, b) => (b[1][0] + b[1][1] + b[1][2]) - (a[1][0] + a[1][1] + a[1][2]));
+      for (const [m, r] of rows) {
+        const c = costOf(m, r);
+        if (c) { priced = true; usd += c.usd; partial = partial || c.partial; } else if (r[0] || r[1] || r[2]) partial = true;
+        saved += cacheSaved(m, r);
+      }
+      const costLine = !t[4] ? `<span class="cost none">nothing yet</span>` : priced ? `<span class="cost">${aboutUsd(usd)}${partial ? '+' : ''}</span>` : `<span class="cost none">price not known</span>`;
+      const lim = limits[p];
+      const limHTML = lim && lim.rows && lim.rows.length ? lim.rows.map(r => {
+        const pct = r.limit ? Math.max(0, Math.min(100, Math.round(100 * (r.remaining == null ? r.limit : r.remaining) / r.limit))) : null;
+        return `<div class="lim"><div class="ll"><span>${esc(r.label)}</span><span>${r.remaining != null && r.limit != null ? `${fmtTok(r.remaining)} of ${fmtTok(r.limit)} left` : r.limit != null ? `limit ${fmtTok(r.limit)}` : `${fmtTok(r.remaining)} left`}</span></div>` +
+          (pct != null ? `<div class="bar${pct < 15 ? ' low' : ''}"><i style="width:${pct}%"></i></div>` : '') +
+          (r.reset ? `<div class="lr">${esc(resetText(r.reset))}</div>` : '') + '</div>';
+      }).join('') + `<p class="help">From ${P.name}'s last answer at ${esc(clock(lim.at))}. These limits refill every minute or so.</p>`
+        : lim && lim.retryAfter != null ? `<p class="help">${P.company} asked to wait ${lim.retryAfter}s before the next message (at ${esc(clock(lim.at))}).</p>`
+        : `<p class="help">${P.company} sends these with each answer. They'll show here after your next ${P.name} message.</p>`;
+      return `<div class="group" style="--c:var(--${p})">
+        <h3><span class="mark mark-${p}"></span>${esc(P.name)}${costLine}</h3>
+        <div class="stats"><div><b>${fmtTok(t[0] + t[2] + t[3])}</b><span>tokens sent</span></div><div><b>${fmtTok(t[1])}</b><span>tokens back</span></div><div><b>${fmtTok(t[2])}</b><span>read from cache</span></div></div>
+        <p class="help">${t[4] ? `${t[4]} answer${t[4] === 1 ? '' : 's'} ${spanText}.` : `No answers ${spanText}.`}${saved >= 0.005 ? ` Caching saved ${aboutUsd(saved)}.` : ''}${partial && t[4] ? ' Some of this has no known price, so the total is a floor.' : ''}</p>
+        ${rows.length > 1 || (rows.length && !priced) ? `<ul class="per">${rows.map(([m, r]) => { const c = costOf(m, r); return `<li><span>${esc(m)}</span><span>${fmtTok(r[0] + r[1] + r[2] + r[3])} tokens${c ? ' · ' + fmtUsd(c.usd) : ''}</span></li>`; }).join('')}</ul>` : ''}
+        <h4>Rate limits</h4>${limHTML}
+      </div>`;
+    }).join('') + `<div class="callout"><strong>Balance and spending limit</strong>An API key can't see how much credit is left on your account or your monthly spending limit, so this app can't show them. Check them here: <a href="${PROVIDERS.claude.billingUrl}" target="_blank" rel="noopener noreferrer">${esc(PROVIDERS.claude.billingLabel)}</a> and <a href="${PROVIDERS.openai.billingUrl}" target="_blank" rel="noopener noreferrer">${esc(PROVIDERS.openai.billingLabel)}</a>.</div>
+      <p class="fine">Costs are estimates from Anthropic's and OpenAI's price lists (December 2026), counted on this phone only. Your bill from each company is the real number.</p>`;
+  }
+  function openUsage() { renderUsage(); show('usage'); }
 
   function modelOptions(p) {
     const s = settings[p];
@@ -943,7 +1357,7 @@ When the app asks you to check ${them}'s answer and you have nothing important t
         <div class="row" style="margin-top:10px"><button type="button" class="small" data-act="check">Check key and load my models</button></div>
         <div class="status" id="status-${p}" role="status"></div>
       </div>`;
-    }).join('') + `<button type="button" class="link danger" id="reset-all">Delete all chats and keys on this phone</button>`;
+    }).join('') + `<button type="button" class="small wide-small" id="go-usage">See usage and limits</button><button type="button" class="link danger" id="reset-all">Delete all chats and keys on this phone</button>`;
     for (const p of IDS) $('#model-' + p).value = settings[p].model;
     show('settings');
     if (focusP) setTimeout(() => { const el = $('#key-' + focusP); if (el && !el.value) el.focus(); }, 260);
@@ -1013,7 +1427,22 @@ When the app asks you to check ${them}'s answer and you have nothing important t
   $('#btn-new').addEventListener('click', startNew);
   $('#btn-chats').addEventListener('click', openDrawer);
   $('#btn-settings').addEventListener('click', () => openSettings());
-  $('#who-model').addEventListener('click', () => { openSettings(); setTimeout(() => { const s = $('#model-' + (tab === 'duet' ? 'claude' : tab)); if (s) { s.scrollIntoView({ block: 'center' }); s.focus(); } }, 260); });
+  $('#btn-usage').addEventListener('click', openUsage);
+  $('#usage').addEventListener('click', async e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.span) { settings.usageSpan = b.dataset.span; saveSettings(); renderUsage(); return; }
+    if (b.id === 'usage-reset') {
+      if (!(await confirmBox('Clear the usage count on this phone? Your accounts and bills are not changed.', 'Clear'))) return;
+      usage.days = {}; store.set(K.usage, usage);
+      for (const k of Object.keys(limits)) delete limits[k];
+      store.set(K.limits, limits);
+      renderUsage();
+      toast('Usage count cleared');
+    }
+  });
+  $('#who-model').addEventListener('click', () => {
+    if (tab === 'tasks') return; openSettings(); setTimeout(() => { const s = $('#model-' + (tab === 'duet' ? 'claude' : tab)); if (s) { s.scrollIntoView({ block: 'center' }); s.focus(); } }, 260); });
   $('#scrim').addEventListener('click', () => { if ($('#confirm').hidden) closeSheets(); });
   for (const b of document.querySelectorAll('[data-close]')) b.addEventListener('click', closeSheets);
   $('#drawer-new').addEventListener('click', () => { closeSheets(); startNew(); });
@@ -1034,6 +1463,7 @@ When the app asks you to check ${them}'s answer and you have nothing important t
     if (running[p]) running[p].controller.abort();
     data[p] = { chats: [], current: null };
     saveChats(p);
+    if (p === 'duet') dropTasks(t => t.chat !== null);
     closeSheets();
     render(true);
   });
@@ -1049,7 +1479,31 @@ When the app asks you to check ${them}'s answer and you have nothing important t
     else if (act === 'retry' || act === 'redo') retryLast();
     else if (act === 'settings') openSettings(tab === 'duet' ? IDS.find(id => !settings[id].key) : tab);
     else if (act === 'new') startNew();
+    else if (act === 'tasks') switchTab('tasks');
+    else if (tab === 'tasks') taskAction(b, act);
   });
+
+  async function taskAction(b, act) {
+    const sec = b.closest('.tgroup');
+    const chatId = sec ? (sec.dataset.chat || null) : null;
+    if (act === 'open-chat') { data.duet.current = chatId; saveChats('duet'); switchTab('duet'); return; }
+    if (act === 'target') { settings.taskTarget = chatId || 'mine'; saveSettings(); render(); toast(chatId ? 'New tasks go into this chat' : 'New tasks go into your own list'); return; }
+    const li = b.closest('li[data-id]');
+    const t = li && board.items.find(x => x.id === li.dataset.id);
+    if (!t) return;
+    if (act === 'status') t.status = STATUSES[(STATUSES.indexOf(t.status) + 1) % STATUSES.length];
+    else if (act === 'owner') t.owner = OWNERS[(OWNERS.indexOf(t.owner) + 1) % OWNERS.length];
+    else if (act === 'del') {
+      if (!(await confirmBox(`Delete task ${t.n}, "${t.text}"?`))) return;
+      board.items = board.items.filter(x => x !== t);
+    }
+    t.at = Date.now();
+    saveBoard();
+    render();
+    const row = act !== 'del' && [...document.querySelectorAll('#messages li[data-id]')].find(x => x.dataset.id === t.id);
+    const again = row && row.querySelector(`[data-act="${act}"]`);
+    if (again) again.focus();
+  }
 
   $('#settings').addEventListener('input', e => {
     const g = e.target.closest('.group');
@@ -1088,9 +1542,15 @@ When the app asks you to check ${them}'s answer and you have nothing important t
       for (const x of document.querySelectorAll('#settings .seg button')) x.setAttribute('aria-checked', String(x === b));
       return;
     }
+    if (b.id === 'go-usage') { openUsage(); return; }
     if (b.id === 'reset-all') {
       if (!(await confirmBox('Delete every chat and both API keys from this phone? This can\'t be undone.', 'Delete everything'))) return;
-      for (const p of TABS) { if (running[p]) running[p].controller.abort(); data[p] = { chats: [], current: null }; saveChats(p); store.set(K.draft(p), ''); if (IDS.includes(p)) settings[p] = defaults()[p]; }
+      for (const p of CHAT_TABS) { if (running[p]) running[p].controller.abort(); data[p] = { chats: [], current: null }; saveChats(p); if (IDS.includes(p)) settings[p] = defaults()[p]; }
+      for (const p of TABS) store.set(K.draft(p), '');
+      board.items = []; board.next = {}; saveBoard();
+      usage.days = {}; store.set(K.usage, usage);
+      for (const k of Object.keys(limits)) delete limits[k];
+      store.set(K.limits, limits);
       saveSettings();
       input.value = ''; autosize();
       closeSheets(); render(true);
@@ -1124,7 +1584,7 @@ When the app asks you to check ${them}'s answer and you have nothing important t
   input.addEventListener('focus', () => setTimeout(() => { fit(); toBottom(); }, 300));
   input.addEventListener('blur', () => setTimeout(fit, 100));
 
-  window.addEventListener('pagehide', () => { for (const p of TABS) saveChats(p); store.set(K.draft(tab), input.value); });
+  window.addEventListener('pagehide', () => { for (const p of CHAT_TABS) saveChats(p); store.set(K.draft(tab), input.value); });
 
   /* ---------- start ---------- */
   input.value = store.get(K.draft(tab), '') || '';
@@ -1169,6 +1629,7 @@ When the app asks you to check ${them}'s answer and you have nothing important t
       console.log('SELFTEST done');
     };
     window.__duetTab = id => { if (TABS.indexOf(id) >= 0) switchTab(id); };
+    window.__duetSheet = id => { if (id === 'usage') openUsage(); else if (id === 'settings') openSettings(); };
   }
 
   if (!NATIVE && 'serviceWorker' in navigator && location.protocol === 'https:') {

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>CC Duet</title>
-<meta name="claude:search" content="CC Duet (Claude &amp; ChatGPT Duet) is a phone chat app with separate tabs for Claude and for ChatGPT, so the two conversations never mix, plus a shared "Both" tab where Claude and ChatGPT answer together, split the work, check each other and ask the user when they need something. It has a dark mode. Each tab has its own colour, chat history, model choice and API key, with streaming replies and a new chat button. It works like a home screen app, similar to the official Claude and ChatGPT apps side by side.">
+<meta name="claude:search" content="CC Duet (Claude &amp; ChatGPT Duet) is a phone chat app with separate tabs for Claude and for ChatGPT, so the two conversations never mix, plus a shared "Both" tab where Claude and ChatGPT answer together, split the work, check each other and ask the user when they need something. A Tasks tab shows the task board the two share so they don't repeat work, and a usage screen shows tokens, estimated cost and rate limits. It uses prompt caching and has a dark mode. Each tab has its own colour, chat history, model choice and API key, with streaming replies and a new chat button. It works like a home screen app, similar to the official Claude and ChatGPT apps side by side.">
 <meta name="description" content="Chat with Claude and ChatGPT in separate tabs, or with both at once.">
 <meta name="theme-color" content="#16130f">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -26,6 +26,9 @@
       <div id="who-name">Claude</div>
       <button id="who-model" aria-label="Change model">claude-opus-5-5</button>
     </div>
+    <button class="icon" id="btn-usage" aria-label="Usage and limits">
+      <svg viewBox="0 0 24 24"><path d="M5 20V13M12 20V5M19 20v-9"/></svg>
+    </button>
     <button class="icon" id="btn-new" aria-label="New chat">
       <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
     </button>
@@ -56,6 +59,9 @@
     <button role="tab" id="tab-openai" data-p="openai" aria-selected="false">
       <span class="mark mark-openai"></span><span>ChatGPT</span><span class="dot" hidden></span>
     </button>
+    <button role="tab" id="tab-tasks" data-p="tasks" aria-selected="false">
+      <span class="mark mark-tasks"></span><span>Tasks</span><span class="count" hidden>0</span>
+    </button>
   </nav>
 </div>
 
@@ -78,6 +84,20 @@
   </div>
   <div id="settings-body"></div>
   <p class="fine">Your keys and chats stay on this phone, in this app only. They are sent only to Anthropic (for Claude) and OpenAI (for ChatGPT).</p>
+</section>
+
+<section id="usage" class="sheet-bottom" hidden aria-label="Usage and limits">
+  <div class="sheet-head">
+    <h2>Usage and limits</h2>
+    <button class="icon" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  </div>
+  <div class="seg" role="radiogroup" aria-label="Time span">
+    <button type="button" role="radio" data-span="today" aria-checked="true">Today</button>
+    <button type="button" role="radio" data-span="week" aria-checked="false">7 days</button>
+    <button type="button" role="radio" data-span="all" aria-checked="false">All time</button>
+  </div>
+  <div id="usage-body"></div>
+  <button type="button" class="link danger" id="usage-reset">Clear the usage count</button>
 </section>
 
 <div id="confirm" class="dialog" hidden role="dialog" aria-modal="true">

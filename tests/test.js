@@ -26,7 +26,7 @@ function makeFetch(handler) {
     calls.push({ url, opts, body: opts.body ? JSON.parse(opts.body) : null });
     const out = await handler(url, opts, calls.length);
     if (out.json !== undefined) {
-      return new Response(JSON.stringify(out.json), { status: out.status || 200, headers: { 'content-type': 'application/json' } });
+      return new Response(JSON.stringify(out.json), { status: out.status || 200, headers: Object.assign({ 'content-type': 'application/json' }, out.headers || {}) });
     }
     if (out.networkError) throw new TypeError('Failed to fetch');
     const chunks = out.chunks;
@@ -42,26 +42,26 @@ function makeFetch(handler) {
       }
     });
     if (signal) signal.addEventListener('abort', () => { /* reader sees it on next chunk */ });
-    return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    return new Response(stream, { status: 200, headers: Object.assign({ 'content-type': 'text/event-stream' }, out.headers || {}) });
   };
   f.calls = calls;
   return f;
 }
-const claudeEvents = text => [
-  ['message_start', { type: 'message_start', message: { id: 'm', content: [] } }],
+const claudeEvents = (text, usage) => [
+  ['message_start', { type: 'message_start', message: Object.assign({ id: 'm', content: [] }, usage ? { model: usage.model, usage: { input_tokens: usage.input, cache_read_input_tokens: usage.cacheRead || 0, cache_creation_input_tokens: usage.cacheWrite || 0, output_tokens: 1 } } : {}) }],
   ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } }],
   ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: '' } }],
   ['content_block_stop', { type: 'content_block_stop', index: 0 }],
   ['ping', { type: 'ping' }],
   ...text.match(/.{1,5}/gs).map(t => ['content_block_delta', { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: t } }]),
-  ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn' } }],
+  ['message_delta', Object.assign({ type: 'message_delta', delta: { stop_reason: 'end_turn' } }, usage ? { usage: { output_tokens: usage.output } } : {})],
   ['message_stop', { type: 'message_stop' }]
 ];
-const openaiEvents = text => [
+const openaiEvents = (text, usage) => [
   [null, { type: 'response.created', response: { id: 'r' } }],
   [null, { type: 'response.reasoning_summary_text.delta', delta: 'hmm' }],
   ...text.match(/.{1,4}/gs).map(t => [null, { type: 'response.output_text.delta', delta: t }]),
-  [null, { type: 'response.completed', response: { status: 'completed' } }]
+  [null, { type: 'response.completed', response: Object.assign({ status: 'completed' }, usage ? { model: usage.model, usage: { input_tokens: usage.input, input_tokens_details: { cached_tokens: usage.cached || 0 }, output_tokens: usage.output } } : {}) }]
 ];
 const collect = () => { let s = ''; const f = t => { s += t; }; f.get = () => s; return f; };
 
@@ -138,6 +138,30 @@ test('Claude call: right headers, body and streamed text', async () => {
   assert.strictEqual(c.body.model, 'claude-opus-5-5');
   assert(!('temperature' in c.body) && !('thinking' in c.body));
   assert.deepStrictEqual(c.body.messages, [{ role: 'user', content: 'hi' }]);
+  assert.deepStrictEqual(c.body.cache_control, { type: 'ephemeral' }, 'caching is on');
+});
+test('Claude call: reports tokens used and rate limits; a turn with its own cache mark gets no second one', async () => {
+  const f = makeFetch(() => ({
+    chunks: sse(claudeEvents('Cached answer', { model: 'claude-opus-5-5', input: 12, cacheRead: 4000, cacheWrite: 300, output: 55 })),
+    headers: {
+      'anthropic-ratelimit-requests-limit': '50', 'anthropic-ratelimit-requests-remaining': '49', 'anthropic-ratelimit-requests-reset': '2026-12-14T20:01:00Z',
+      'anthropic-ratelimit-input-tokens-limit': '40000', 'anthropic-ratelimit-input-tokens-remaining': '35000', 'anthropic-ratelimit-input-tokens-reset': '2026-12-14T20:00:30Z',
+      'anthropic-ratelimit-output-tokens-limit': '8000', 'anthropic-ratelimit-output-tokens-remaining': '7900'
+    }
+  }));
+  global.fetch = f;
+  let used = null, lim = null;
+  const msgs = [{ role: 'user', content: [{ type: 'text', text: 'a', cache_control: { type: 'ephemeral' } }, { type: 'text', text: '[App] note' }] }];
+  await duo.callClaude({ key: 'k', model: 'claude-opus-5-5', messages: msgs, onText: () => {}, onUsage: u => { used = u; }, onLimits: l => { lim = l; } });
+  assert.deepStrictEqual(used, { model: 'claude-opus-5-5', input: 12, output: 55, cacheRead: 4000, cacheWrite: 300 });
+  assert(!('cache_control' in f.calls[0].body));
+  assert.deepStrictEqual(lim.rows.map(r => [r.kind, r.limit, r.remaining]), [['requests', 50, 49], ['input-tokens', 40000, 35000], ['output-tokens', 8000, 7900]]);
+  assert.strictEqual(lim.rows[0].reset, Date.parse('2026-12-14T20:01:00Z'));
+  // tokens are still counted when a reply fails half-way
+  used = null;
+  global.fetch = makeFetch(() => ({ chunks: sse([claudeEvents('x', { model: 'claude-sonnet-5-5', input: 9, output: 0 })[0], ['error', { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }]]) }));
+  await assert.rejects(duo.callClaude({ key: 'k', model: 'claude-sonnet-5-5', messages: [], onText: () => {}, onUsage: u => { used = u; } }));
+  assert.strictEqual(used.input, 9);
 });
 test('Claude call: Haiku gets no fallback option; a refused fallback option is retried without it', async () => {
   let f = makeFetch(() => ({ chunks: sse(claudeEvents('ok')) }));
@@ -172,6 +196,71 @@ test('ChatGPT call: right headers, body and streamed text', async () => {
   assert.strictEqual(c.body.store, false);
   assert.deepStrictEqual(c.body.input, [{ role: 'user', content: 'yo' }]);
   assert(typeof c.body.instructions === 'string');
+  assert(!('prompt_cache_key' in c.body));
+});
+test('ChatGPT call: cache key, tokens used (cached part split out) and rate limits', async () => {
+  const f = makeFetch(() => ({
+    chunks: sse(openaiEvents('ok', { model: 'gpt-6.2-sol-2026-11-20', input: 5000, cached: 4096, output: 80 })),
+    headers: { 'x-ratelimit-limit-requests': '500', 'x-ratelimit-remaining-requests': '499', 'x-ratelimit-reset-requests': '120ms', 'x-ratelimit-limit-tokens': '30000', 'x-ratelimit-remaining-tokens': '25000', 'x-ratelimit-reset-tokens': '6m0s' }
+  }));
+  global.fetch = f;
+  let used = null, lim = null;
+  const t0 = Date.now();
+  await duo.callOpenAI({ key: 'k', model: 'gpt-6.2-sol', messages: [{ role: 'user', content: 'yo' }], cacheKey: 'ccduet-abc', onText: () => {}, onUsage: u => { used = u; }, onLimits: l => { lim = l; } });
+  assert.strictEqual(f.calls[0].body.prompt_cache_key, 'ccduet-abc');
+  assert.deepStrictEqual(used, { model: 'gpt-6.2-sol-2026-11-20', input: 904, output: 80, cacheRead: 4096, cacheWrite: 0 });
+  assert.deepStrictEqual(lim.rows.map(r => [r.kind, r.limit, r.remaining]), [['requests', 500, 499], ['tokens', 30000, 25000]]);
+  assert(Math.abs(lim.rows[1].reset - t0 - 360000) < 2000);
+  // a 429 still records the wait
+  global.fetch = makeFetch(() => ({ status: 429, json: { error: { code: 'rate_limit_exceeded', message: 'slow down' } }, headers: { 'retry-after': '20' } }));
+  lim = null;
+  await assert.rejects(duo.callOpenAI({ key: 'k', model: 'gpt-6.2-sol', messages: [], onText: () => {}, onLimits: l => { lim = l; } }), e => /Too many/.test(e.info.title));
+  assert.strictEqual(lim.retryAfter, 20);
+});
+test('usage: prices, totals, durations', () => {
+  const { costOf, cacheSaved, addUsage, sumUsage, parseDuration, priceFor, dayKey } = duo;
+  const c = costOf('claude-opus-5-5', [1e6, 1e6, 1e6, 1e6, 1]);
+  assert(Math.abs(c.usd - (4 + 20 + 0.2 + 5)) < 1e-9 && !c.partial);
+  assert.strictEqual(costOf('gpt-6.3-astra', [100, 100, 0, 0, 1]), null, 'unknown price: tokens only');
+  assert.strictEqual(costOf('claude-haiku-5-5', [1e6, 0, 10, 0, 1]).partial, true, 'cache price unknown for Haiku');
+  assert(priceFor('gpt-6.2-sol-2026-11-20'));
+  assert(!priceFor('gpt-6.2-solar'));
+  assert(Math.abs(cacheSaved('claude-sonnet-5-5', [0, 0, 1e6, 0, 1]) - 1.9) < 1e-9);
+  const book = { days: {} };
+  addUsage(book, 'claude', { model: 'claude-opus-5-5', input: 10, output: 20, cacheRead: 30, cacheWrite: 40 }, Date.now());
+  addUsage(book, 'claude', { model: 'claude-opus-5-5', input: 1, output: 1, cacheRead: 1, cacheWrite: 1 }, Date.now());
+  addUsage(book, 'openai', { model: 'gpt-6.2-sol', input: 5, output: 5 }, Date.now() - 10 * 864e5);
+  const today = sumUsage(book, dayKey());
+  assert.deepStrictEqual(today.claude.total, [11, 21, 31, 41, 2]);
+  assert.deepStrictEqual(today.openai.total, [0, 0, 0, 0, 0]);
+  assert.deepStrictEqual(sumUsage(book, '').openai.total, [5, 5, 0, 0, 1]);
+  assert.strictEqual(parseDuration('6m0s'), 360000);
+  assert.strictEqual(parseDuration('1h2m3.5s'), 3723500);
+  assert.strictEqual(parseDuration('20ms'), 20);
+  assert.strictEqual(parseDuration('2'), 2000);
+  assert.strictEqual(parseDuration(''), null);
+  assert.strictEqual(duo.readLimits('claude', new Headers({})), null);
+});
+test('task board: lines are read, hidden and applied once', () => {
+  const { parseTaskOps, applyTaskOps, boardNote, streamView } = duo;
+  const r = parseTaskOps('I\'ll take the outline.\n[TASK NEW @claude] Write the outline\n[TASK NEW @chatgpt] Find 3 sources\n[TASK NEW] \n[TASK 1 DOING]\n[TO CHATGPT]');
+  assert.strictEqual(r.text, "I'll take the outline.\n[TO CHATGPT]");
+  assert.deepStrictEqual(r.ops, [{ op: 'new', owner: 'claude', text: 'Write the outline' }, { op: 'new', owner: 'openai', text: 'Find 3 sources' }, { op: 'status', n: 1, status: 'doing' }]);
+  assert(r.opsText.split('\n').length === 4);
+  const board = { items: [], next: {} };
+  const done = applyTaskOps(board, 'c1', r.ops, 'claude');
+  assert.deepStrictEqual(done.map(d => d.op + d.n), ['new1', 'new2', 'status1']);
+  assert.strictEqual(board.items[0].status, 'doing');
+  // the same task again isn't added twice; a number that doesn't exist does nothing; other chats count from 1
+  assert.strictEqual(applyTaskOps(board, 'c1', [{ op: 'new', owner: 'anyone', text: 'write the OUTLINE' }, { op: 'status', n: 9, status: 'done' }], 'openai').length, 0);
+  applyTaskOps(board, 'c2', [{ op: 'new', owner: 'user', text: 'Pick a date' }], 'claude');
+  assert.strictEqual(board.items.find(t => t.chat === 'c2').n, 1);
+  assert.deepStrictEqual(applyTaskOps(board, 'c1', parseTaskOps('[TASK 2 @claude DONE]').ops, 'openai').map(d => d.op), ['owner', 'status']);
+  assert.strictEqual(boardNote(board.items.filter(t => t.chat === 'c1')), '[App] Task board for this chat:\n#1 [doing] @claude Write the outline\n#2 [done] @claude Find 3 sources');
+  assert.strictEqual(boardNote([]), '[App] Task board for this chat: empty.');
+  assert.strictEqual(streamView('Sure.\n[TASK NEW @claude] Wri'), 'Sure.');
+  assert.strictEqual(streamView('Sure.\n[TA'), 'Sure.');
+  assert.strictEqual(parseTaskOps('No tasks [1] here').text, 'No tasks [1] here');
 });
 test('ChatGPT call: failures', async () => {
   global.fetch = makeFetch(() => ({ chunks: sse([[null, { type: 'response.output_text.delta', delta: 'a' }], [null, { type: 'response.failed', response: { error: { code: 'server_error', message: 'The model failed to generate a response.' } } }]]) }));
@@ -438,23 +527,33 @@ test('both: tags are read and hidden, history is labelled, the right one goes fi
     { role: 'assistant', who: 'claude', content: '', pass: true, tag: 'done' },
     { role: 'assistant', who: 'openai', content: 'x', error: { title: 'e' } }
   ];
-  assert.deepStrictEqual(duetHistory(msgs, 'claude', 'answer'), [
-    { role: 'user', content: '[User] Plan a trip' },
-    { role: 'assistant', content: 'Day 1: museum.\n[TO CHATGPT]' },
-    { role: 'user', content: '[ChatGPT] Day 2: beach.\n[DONE]' }
+  const h = duetHistory(msgs, 'claude', 'answer', '[App] Task board for this chat: empty.');
+  assert.deepStrictEqual(h, [
+    { role: 'user', blocks: [{ text: '[User] Plan a trip' }] },
+    { role: 'assistant', blocks: [{ text: 'Day 1: museum.\n[TO CHATGPT]' }] },
+    { role: 'user', blocks: [{ text: '[ChatGPT] Day 2: beach.\n[DONE]' }, { text: '[App] Task board for this chat: empty.', app: true }] }
   ]);
+  // Claude: the cache mark sits on the last real turn, not on the note that changes every time
+  const cm = duo.toClaudeMessages(h);
+  assert.deepStrictEqual(cm[2].content, [{ type: 'text', text: '[ChatGPT] Day 2: beach.\n[DONE]', cache_control: { type: 'ephemeral' } }, { type: 'text', text: '[App] Task board for this chat: empty.' }]);
+  assert(!cm[0].content[0].cache_control && !cm[1].content[0].cache_control);
+  assert.deepStrictEqual(duo.toOpenAIInput(h).map(x => x.role), ['user', 'assistant', 'user', 'user']);
   const g = duetHistory(msgs.slice(0, 2), 'openai', 'reply');
   assert.strictEqual(g.length, 1);
-  assert(g[0].content.startsWith('[User] Plan a trip\n\n[Claude] Day 1: museum.\n[TO CHATGPT]\n\n[App] Claude handed this to you'));
+  assert.deepStrictEqual(g[0].blocks.map(b => b.text.slice(0, 20)), ['[User] Plan a trip', '[Claude] Day 1: muse', '[App] Claude handed ']);
   assert(duetHistory(msgs.slice(0, 1), 'openai', 'answer').length === 1);
   const chk = duetHistory(msgs.slice(0, 2), 'openai', 'check');
-  assert(/\[App\] Claude answered above.*\[PASS\]/.test(chk[chk.length - 1].content));
+  const lastB = chk[chk.length - 1].blocks;
+  assert(/\[App\] Claude answered above.*\[PASS\]/.test(lastB[lastB.length - 1].text));
+  // a reply's task lines go back to the AIs with it
+  assert(duetHistory([msgs[0], { role: 'assistant', who: 'openai', content: 'On it.', opsText: '[TASK NEW @chatgpt] Book hotel', tag: 'done' }], 'claude', 'answer')[0].blocks[1].text === '[ChatGPT] On it.\n[TASK NEW @chatgpt] Book hotel\n[DONE]');
   assert.strictEqual(pickLead('ask chatgpt about it', 'openai'), 'openai');
   assert.strictEqual(pickLead('Claude, what do you think?', 'claude'), 'claude');
   assert.strictEqual(pickLead('what do you both think', 'claude'), 'openai', 'otherwise they take turns');
   assert.strictEqual(pickLead('hello', undefined), 'claude');
   assert(duetSystem('claude').includes('[TO CHATGPT]') && duetSystem('openai').includes('[TO CLAUDE]'));
   assert(duetSystem('openai').includes('Never repeat'));
+  assert(duetSystem('claude').includes('[TASK NEW @claude]') && duetSystem('claude').includes('[TASK 3 @chatgpt]'));
 });
 
 test('both: one answers and hands off, the other replies, checks pass quietly, stop when they need you', async () => {
@@ -479,8 +578,10 @@ test('both: one answers and hands off, the other replies, checks pass quietly, s
   assert(f.calls[0].url.includes('anthropic') && f.calls[1].url.includes('openai'));
   assert(f.calls[0].body.system.includes('group chat'), 'shared-chat instructions are sent');
   assert(f.calls[1].body.instructions.includes('group chat'));
-  assert.deepStrictEqual(f.calls[0].body.messages, [{ role: 'user', content: '[User] Write a short essay plan' }]);
-  assert(f.calls[1].body.input[0].content.includes('[Claude] I will do the outline.\n[TO CHATGPT]'));
+  assert.deepStrictEqual(f.calls[0].body.messages, [{ role: 'user', content: [{ type: 'text', text: '[User] Write a short essay plan', cache_control: { type: 'ephemeral' } }, { type: 'text', text: '[App] Task board for this chat: empty.' }] }]);
+  assert(!('cache_control' in f.calls[0].body));
+  assert(f.calls[1].body.input.some(x => x.content === '[Claude] I will do the outline.\n[TO CHATGPT]'));
+  assert(/^ccduet-.+-openai$/.test(f.calls[1].body.prompt_cache_key));
   let bots = [...app.d.querySelectorAll('.msg.bot')];
   assert.deepStrictEqual(bots.map(b => b.dataset.who), ['claude', 'openai']);
   assert.strictEqual(bots[0].querySelector('.bubble').textContent, 'I will do the outline.', 'tag is not shown');
@@ -493,7 +594,8 @@ test('both: one answers and hands off, the other replies, checks pass quietly, s
   await waitFor(() => !app.$('#send').classList.contains('stop'));
   assert.strictEqual(f.calls.length, 4);
   assert(f.calls[2].url.includes('openai') && f.calls[3].url.includes('anthropic'));
-  assert(/\[App\] ChatGPT answered above/.test(f.calls[3].body.messages[f.calls[3].body.messages.length - 1].content));
+  const lastMsg = f.calls[3].body.messages[f.calls[3].body.messages.length - 1];
+  assert(lastMsg.content.some(b => /\[App\] ChatGPT answered above/.test(b.text)));
   assert.strictEqual(f.calls[3].body.messages[f.calls[3].body.messages.length - 1].role, 'user', 'Claude is never sent a prefilled last turn');
   bots = [...app.d.querySelectorAll('.msg.bot')];
   assert(bots[3].classList.contains('pass') && bots[3].textContent.includes('Claude had nothing to add'));
@@ -568,6 +670,83 @@ test('both: needs both keys, stop ends the whole exchange, errors offer Try agai
   // the drawer lists shared chats
   click(app, app.$('#btn-chats'));
   assert.strictEqual(app.$('#drawer-title').textContent, 'Chats with both');
+  assert.deepStrictEqual(app.errors, []);
+});
+
+test('tasks tab and usage: AIs fill the board, you change it, they see it; usage and limits show', async () => {
+  const replies = { claude: [], openai: [] };
+  const f = makeFetch(url => {
+    const who = url.includes('anthropic') ? 'claude' : 'openai';
+    const text = replies[who].shift() || '[PASS]';
+    return who === 'claude'
+      ? { chunks: sse(claudeEvents(text, { model: 'claude-opus-5-5', input: 100, cacheRead: 2000, cacheWrite: 50, output: 40 })), headers: { 'anthropic-ratelimit-requests-limit': '50', 'anthropic-ratelimit-requests-remaining': '49' } }
+      : { chunks: sse(openaiEvents(text, { model: 'gpt-6.3-astra', input: 300, cached: 0, output: 20 })) };
+  });
+  const app = boot(f, { 'duo.v1.settings': JSON.stringify({ tab: 'duet', claude: { key: 'sk-ant-a' }, openai: { key: 'sk-b' } }) });
+  assert.deepStrictEqual([...app.d.querySelectorAll('#tabs [role=tab]')].map(b => b.children[1].textContent), ['Claude', 'Both', 'ChatGPT', 'Tasks']);
+  assert(app.$('#tab-tasks .count').hidden);
+  replies.claude.push('Plan below.\n[TASK NEW @claude] Draft the schedule\n[TASK NEW @chatgpt] Make a thumbnail idea\n[TASK 1 DOING]\n[TO CHATGPT]');
+  replies.openai.push('Thumbnail: bold title on a dark background.\n[TASK 2 DONE]\n[DONE]');
+  type(app, 'Plan my stream'); submit(app);
+  await waitFor(() => !app.$('#send').classList.contains('stop'));
+  assert.strictEqual(f.calls.length, 2);
+  const bots = [...app.d.querySelectorAll('.msg.bot')];
+  assert.strictEqual(bots[0].querySelector('.bubble').textContent, 'Plan below.', 'task lines are hidden');
+  assert.deepStrictEqual([...bots[0].querySelectorAll('.op')].map(o => o.textContent), ['+ Task 1: Draft the schedule · Claude', '+ Task 2: Make a thumbnail idea · ChatGPT', 'Task 1: working on it']);
+  assert.deepStrictEqual([...bots[1].querySelectorAll('.op')].map(o => o.textContent), ['✓ Task 2 done']);
+  const second = f.calls[1].body.input;
+  assert(second[second.length - 1].content.includes('#1 [doing] @claude Draft the schedule'), 'ChatGPT sees the board');
+  assert.strictEqual(app.$('#tab-tasks .count').textContent, '1');
+  // open the Tasks tab from a note
+  click(app, bots[0].querySelector('.op'));
+  assert.strictEqual(app.d.body.dataset.tab, 'tasks');
+  assert.strictEqual(app.$('#who-name').textContent, 'Tasks');
+  assert(app.$('#btn-new').hidden && app.$('#btn-chats').hidden);
+  assert.strictEqual(app.$('.tgroup .t').textContent, 'Plan my stream');
+  let rows = [...app.d.querySelectorAll('.task')];
+  assert.deepStrictEqual(rows.map(r => r.className), ['task s-doing', 'task s-done']);
+  // you add one; it goes into that chat
+  type(app, 'Test the mic'); submit(app);
+  rows = [...app.d.querySelectorAll('.task')];
+  assert.strictEqual(rows.length, 3);
+  assert.strictEqual(app.$('#tab-tasks .count').textContent, '2');
+  // tick task 1 done, hand task 3 to Claude
+  click(app, rows[0].querySelector('[data-act=status]'));
+  const t3 = [...app.d.querySelectorAll('.task')].find(r => r.textContent.includes('Test the mic'));
+  click(app, t3.querySelector('[data-act=owner]'));
+  const saved = JSON.parse(app.dump()['duo.v1.tasks']).items;
+  assert.deepStrictEqual(saved.map(t => [t.n, t.status, t.owner, t.by]), [[1, 'done', 'claude', 'claude'], [2, 'done', 'openai', 'claude'], [3, 'todo', 'claude', 'user']]);
+  // next time in the Both tab, Claude is sent the new board, after its cache mark
+  click(app, app.$('[data-act=open-chat]'));
+  assert.strictEqual(app.d.body.dataset.tab, 'duet');
+  replies.claude.push('Mic test: done.\n[TASK 3 DONE]\n[DONE]');
+  type(app, 'Claude, anything left?'); submit(app);
+  await waitFor(() => !app.$('#send').classList.contains('stop'));
+  const cm = f.calls[2].body.messages, last = cm[cm.length - 1].content;
+  assert(last[last.length - 1].text.includes('#3 [todo] @claude Test the mic'));
+  assert(!last[last.length - 1].cache_control && last[last.length - 2].cache_control);
+  assert.strictEqual(app.$('#tab-tasks .count').hidden, true, 'nothing open');
+  // usage sheet
+  click(app, app.$('#btn-usage'));
+  assert(!app.$('#usage').hidden);
+  const ug = app.d.querySelectorAll('#usage .group');
+  assert(ug[0].textContent.includes('2 answers today') || ug[0].textContent.includes('3 answers today'));
+  assert(/under \$0\.01|about \$0\.0\d/.test(ug[0].querySelector('.cost').textContent), ug[0].querySelector('.cost').textContent);
+  assert(ug[0].textContent.includes('49 of 50 left'));
+  assert(ug[1].textContent.includes('price not known'), 'GPT-6.3 Astra has no price here');
+  assert(ug[1].textContent.includes("They'll show here after") || ug[1].textContent.includes('sends these'));
+  assert(app.$('#usage .callout').textContent.includes("can't see how much credit"));
+  click(app, app.$('#usage .seg [data-span=all]'));
+  assert.strictEqual(JSON.parse(app.dump()['duo.v1.settings']).usageSpan, 'all');
+  click(app, app.$('#usage-reset')); click(app, app.$('#confirm-yes')); await sleep(5);
+  assert(app.$('#usage .group').textContent.includes('nothing yet'));
+  // deleting the chat removes its tasks
+  click(app, app.$('#usage [data-close]'));
+  click(app, app.$('#btn-chats'));
+  click(app, app.$('#chat-list .del')); click(app, app.$('#confirm-yes')); await sleep(5);
+  assert.strictEqual(JSON.parse(app.dump()['duo.v1.tasks']).items.length, 0);
+  click(app, app.$('#tab-tasks'));
+  assert(app.$('.empty').textContent.includes('When Claude and ChatGPT split up work'));
   assert.deepStrictEqual(app.errors, []);
 });
 

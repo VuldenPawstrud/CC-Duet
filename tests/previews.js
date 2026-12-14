@@ -41,11 +41,24 @@ const duet = {
       { role: 'assistant', who: 'claude', model: 'claude-opus-5-5', tag: 'done', content: '**Saturday Night Lights Out**. It is short and it fits a late, relaxed stream.' },
       { role: 'assistant', who: 'openai', model: 'gpt-6.2-sol', tag: 'done', pass: true, content: '' },
       { role: 'user', content: 'Nice. Now plan the stream. Claude, do the schedule. ChatGPT, pick the games.' },
-      { role: 'assistant', who: 'claude', model: 'claude-opus-5-5', tag: 'openai', content: "**Schedule**\n\n- **6:00 PM** Just chatting\n- **6:30 PM** First game\n- **8:00 PM** Viewer pick\n- **9:30 PM** Raid a friend\n\nChatGPT, can you pick games for the 6:30 and 8:00 slots?" },
-      { role: 'assistant', who: 'openai', model: 'gpt-6.2-sol', tag: 'ask', content: "For **6:30**, a cozy co-op like *Stardew Valley*. For the **8:00** viewer pick, put three in a poll: *Lethal Company*, *Phasmophobia* and *Golf With Your Friends*.\n\nShould the poll include scary games, or keep it all chill?" }
+      { role: 'assistant', who: 'claude', model: 'claude-opus-5-5', tag: 'openai', content: "**Schedule**\n\n- **6:00 PM** Just chatting\n- **6:30 PM** First game\n- **8:00 PM** Viewer pick\n- **9:30 PM** Raid a friend\n\nChatGPT, can you pick games for the 6:30 and 8:00 slots?",
+        opsText: '[TASK NEW @claude] Write the schedule\n[TASK 1 DONE]\n[TASK NEW @chatgpt] Pick games for 6:30 and 8:00\n[TASK NEW @user] Make the viewer poll',
+        ops: [{ op: 'new', n: 1, text: 'Write the schedule', owner: 'claude' }, { op: 'status', n: 1, status: 'done' }, { op: 'new', n: 2, text: 'Pick games for 6:30 and 8:00', owner: 'openai' }, { op: 'new', n: 3, text: 'Make the viewer poll', owner: 'user' }] },
+      { role: 'assistant', who: 'openai', model: 'gpt-6.2-sol', tag: 'ask', opsText: '[TASK 2 DONE]', ops: [{ op: 'status', n: 2, status: 'done' }], content: "For **6:30**, a cozy co-op like *Stardew Valley*. For the **8:00** viewer pick, put three in a poll: *Lethal Company*, *Phasmophobia* and *Golf With Your Friends*.\n\nShould the poll include scary games, or keep it all chill?" }
     ])
   ],
   current: 'd1'
+};
+const task = (n, text, owner, status, by) => ({ id: 'd1:' + n, chat: 'd1', n, text, owner, status, by, at: t0 });
+const tasks = {
+  items: [
+    task(1, 'Write the schedule', 'claude', 'done', 'claude'),
+    task(2, 'Pick games for 6:30 and 8:00', 'openai', 'done', 'claude'),
+    task(3, 'Make the viewer poll', 'user', 'todo', 'claude'),
+    task(4, 'Find a friend to raid at 9:30', 'anyone', 'doing', 'user'),
+    { id: 'null:1', chat: null, n: 1, text: 'Charge the headset before 6', owner: 'user', status: 'todo', by: 'user', at: t0 }
+  ],
+  next: { d1: 4 }
 };
 const settings = (tab, theme) => ({
   tab, theme: theme || 'dark',
@@ -60,12 +73,28 @@ async function shot(browser, name, { tab = 'claude', dark = true, act } = {}) {
   });
   // Stop any request leaving this machine, just in case.
   await ctx.route(/^https?:\/\/(?!127\.0\.0\.1)/, r => r.abort());
-  await ctx.addInitScript(([s, c, o, d]) => {
+  await ctx.addInitScript(([s, c, o, d, t]) => {
     localStorage.setItem('duo.v1.settings', s);
     localStorage.setItem('duo.v1.chats.claude', c);
     localStorage.setItem('duo.v1.chats.openai', o);
     localStorage.setItem('duo.v1.chats.duet', d);
-  }, [JSON.stringify(settings(tab, dark ? 'dark' : 'light')), JSON.stringify(claude), JSON.stringify(openai), JSON.stringify(duet)]);
+    localStorage.setItem('duo.v1.tasks', t);
+    // a sample day of use, and the limits from the last answers
+    const now = Date.now(), dk = x => { const q = new Date(x); return q.getFullYear() + '-' + String(q.getMonth() + 1).padStart(2, '0') + '-' + String(q.getDate()).padStart(2, '0'); };
+    const days = {};
+    days[dk(now)] = { 'claude|claude-opus-5-5': [8200, 6100, 142000, 9800, 14], 'openai|gpt-6.2-sol': [21500, 4800, 38900, 0, 9] };
+    days[dk(now - 3 * 864e5)] = { 'claude|claude-sonnet-5-5': [12000, 9000, 60000, 7000, 11], 'openai|gpt-6.2-sol': [15000, 3000, 20000, 0, 6] };
+    localStorage.setItem('duo.v1.usage', JSON.stringify({ days }));
+    localStorage.setItem('duo.v1.limits', JSON.stringify({
+      claude: { at: now - 120e3, model: 'claude-opus-5-5', rows: [
+        { kind: 'requests', label: 'Requests', limit: 50, remaining: 48, reset: now + 20e3 },
+        { kind: 'input-tokens', label: 'Tokens sent', limit: 40000, remaining: 31500, reset: now + 35e3 },
+        { kind: 'output-tokens', label: 'Tokens back', limit: 8000, remaining: 7400, reset: now + 35e3 }] },
+      openai: { at: now - 300e3, model: 'gpt-6.2-sol', rows: [
+        { kind: 'requests', label: 'Requests', limit: 500, remaining: 499, reset: now + 1e3 },
+        { kind: 'tokens', label: 'Tokens', limit: 30000, remaining: 3900, reset: now + 360e3 }] }
+    }));
+  }, [JSON.stringify(settings(tab, dark ? 'dark' : 'light')), JSON.stringify(claude), JSON.stringify(openai), JSON.stringify(duet), JSON.stringify(tasks)]);
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
@@ -81,11 +110,11 @@ async function shot(browser, name, { tab = 'claude', dark = true, act } = {}) {
 
 (async () => {
   const browser = await chromium.launch();
-  await shot(browser, '1-both-tab', { tab: 'duet' });
-  await shot(browser, '2-claude-tab', { tab: 'claude' });
-  await shot(browser, '3-chatgpt-tab', { tab: 'openai' });
-  await shot(browser, '4-settings', { tab: 'duet', act: p => p.click('#btn-settings') });
-  await shot(browser, '5-both-chat-list', { tab: 'duet', act: p => p.click('#btn-chats') });
-  await shot(browser, '6-both-tab-light', { tab: 'duet', dark: false });
+  await shot(browser, '1-tasks-tab', { tab: 'tasks' });
+  await shot(browser, '2-usage', { tab: 'duet', act: p => p.click('#btn-usage') });
+  await shot(browser, '3-usage-lower', { tab: 'duet', act: async p => { await p.click('#btn-usage'); await p.waitForTimeout(400); await p.evaluate(() => { const u = document.querySelector('#usage'); u.scrollTop = u.scrollHeight; }); } });
+  await shot(browser, '4-both-tab-task-notes', { tab: 'duet' });
+  await shot(browser, '5-claude-tab', { tab: 'claude' });
+  await shot(browser, '6-tasks-tab-light', { tab: 'tasks', dark: false });
   await browser.close();
 })().catch(e => { console.error(e); process.exit(1); });
