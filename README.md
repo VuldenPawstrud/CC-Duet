@@ -3,6 +3,8 @@
 A phone app with two separate chats: a Claude tab (Anthropic) and a ChatGPT tab (OpenAI).
 Each tab has its own colour, chat history, model and API key. Nothing is shared between them.
 
+Open it here: https://vuldenpawstrud.github.io/CC-Duet/
+
 ## Put it online
 Upload this whole folder to any static web host that serves over https (GitHub Pages, Netlify, Cloudflare Pages).
 The files hold no keys and no chats.
