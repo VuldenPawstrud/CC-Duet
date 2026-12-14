@@ -46,12 +46,12 @@ jobs:
             adb shell am start -W -n com.vulden.ccduet/.MainActivity --ez selftest true
             sleep 30
             adb exec-out screencap -p > results/claude-tab.png
+            adb shell am start -n com.vulden.ccduet/.MainActivity --es tab duet
+            sleep 4
+            adb exec-out screencap -p > results/both-tab.png
             adb shell am start -n com.vulden.ccduet/.MainActivity --es tab openai
             sleep 4
             adb exec-out screencap -p > results/chatgpt-tab.png
-            adb shell cmd uimode night yes
-            sleep 8
-            adb exec-out screencap -p > results/chatgpt-tab-dark.png
             adb logcat -d -s CCDuet:I > results/selftest.txt || true
             adb logcat -d | grep -iE "FATAL|AndroidRuntime|ccduet" | tail -60 > results/log-excerpt.txt || true
             cat results/selftest.txt
