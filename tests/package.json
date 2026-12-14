@@ -1,0 +1,8 @@
+{
+  "name": "cc-duet-tests",
+  "private": true,
+  "description": "Checks for CC Duet: run with `node test.js ..` (web) and `NATIVE=1 node test.js ..` (Android).",
+  "dependencies": {
+    "jsdom": "^26.0.0"
+  }
+}

@@ -8,6 +8,67 @@
     (typeof window !== 'undefined' && window.__DUO_BASES) || {}
   );
 
+  /* ---------- network ----------
+     In the Android app, requests go out through the app itself (window.DuetNative), so phone-browser
+     rules don't get in the way. On the web, the normal fetch is used. Both hand back a standard Response. */
+  const NATIVE = (typeof window !== 'undefined' && window.DuetNative) || null;
+  const netPending = {};
+  let netSeq = 0;
+  if (NATIVE) {
+    window.__duetNet = {
+      head(id, status, headers) { const p = netPending[id]; if (p) p.head(status, headers); },
+      data(id, text) { const p = netPending[id]; if (p) p.data(text); },
+      end(id) { const p = netPending[id]; if (p) p.end(); },
+      fail(id, msg) { const p = netPending[id]; if (p) p.fail(msg); }
+    };
+  }
+  function netFetch(url, opts) {
+    if (!NATIVE) return fetch(url, opts);
+    opts = opts || {};
+    const signal = opts.signal;
+    const abortErr = () => { try { return new DOMException('The operation was aborted.', 'AbortError'); } catch (e) { const x = new Error('aborted'); x.name = 'AbortError'; return x; } };
+    return new Promise((resolve, reject) => {
+      if (signal && signal.aborted) { reject(abortErr()); return; }
+      const id = 'r' + (++netSeq);
+      const enc = new TextEncoder();
+      let ctrl = null, started = false, finished = false;
+      const cleanup = () => { finished = true; delete netPending[id]; if (signal) signal.removeEventListener('abort', onAbort); };
+      const onAbort = () => {
+        if (finished) return;
+        try { NATIVE.abort(id); } catch (e) { /* already gone */ }
+        const err = abortErr();
+        if (!started) reject(err); else { try { ctrl.error(err); } catch (e) { /* closed */ } }
+        cleanup();
+      };
+      netPending[id] = {
+        head(status, headers) {
+          if (started || finished) return;
+          started = true;
+          let h = {};
+          try { h = typeof headers === 'string' ? JSON.parse(headers) : (headers || {}); } catch (e) { h = {}; }
+          const body = new ReadableStream({
+            start(c) { ctrl = c; },
+            cancel() { if (!finished) { try { NATIVE.abort(id); } catch (e) { /* gone */ } cleanup(); } }
+          });
+          const st = status >= 200 && status <= 599 ? status : 502;
+          resolve(new Response(body, { status: st, headers: h }));
+        },
+        data(text) { if (started && !finished && text) { try { ctrl.enqueue(enc.encode(text)); } catch (e) { /* reader gone */ } } },
+        end() { if (finished) return; if (!started) { reject(new TypeError('Failed to fetch')); cleanup(); return; } try { ctrl.close(); } catch (e) { /* closed */ } cleanup(); },
+        fail(msg) {
+          if (finished) return;
+          const err = new TypeError('Failed to fetch' + (msg ? ': ' + msg : ''));
+          if (!started) reject(err); else { try { ctrl.error(err); } catch (e) { /* closed */ } }
+          cleanup();
+        }
+      };
+      if (signal) signal.addEventListener('abort', onAbort);
+      try {
+        NATIVE.start(id, String(url), opts.method || 'GET', JSON.stringify(opts.headers || {}), typeof opts.body === 'string' ? opts.body : '');
+      } catch (e) { delete netPending[id]; reject(new TypeError('Failed to fetch')); }
+    });
+  }
+
   const PROVIDERS = {
     claude: {
       id: 'claude', name: 'Claude', company: 'Anthropic',
@@ -291,7 +352,7 @@
       };
       const body = { model, max_tokens: 16000, stream: true, system: systemPrompt('claude'), messages };
       if (useFallbacks) { headers['anthropic-beta'] = 'server-side-fallback-2026-07-01'; body.fallbacks = 'default'; }
-      return fetch(BASES.claude + '/v1/messages', { method: 'POST', signal, headers, body: JSON.stringify(body) });
+      return netFetch(BASES.claude + '/v1/messages', { method: 'POST', signal, headers, body: JSON.stringify(body) });
     };
     let res = await send(FALLBACK_MODELS.test(model));
     if (!res.ok && res.status === 400 && FALLBACK_MODELS.test(model)) {
@@ -317,7 +378,7 @@
   }
 
   async function callOpenAI({ key, model, messages, signal, onText }) {
-    const res = await fetch(BASES.openai + '/v1/responses', {
+    const res = await netFetch(BASES.openai + '/v1/responses', {
       method: 'POST', signal,
       headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
       body: JSON.stringify({ model, instructions: systemPrompt('openai'), input: messages, stream: true, store: false })
@@ -353,7 +414,7 @@
       : { authorization: 'Bearer ' + key };
     const url = BASES[p] + '/v1/models' + (p === 'claude' ? '?limit=100' : '');
     let res;
-    try { res = await fetch(url, { headers }); }
+    try { res = await netFetch(url, { headers }); }
     catch (e) { throw new ApiError(explain(p, { offline: typeof navigator !== 'undefined' && navigator.onLine === false })); }
     if (!res.ok) throw await httpError(p, res, '');
     const j = await res.json();
@@ -416,6 +477,7 @@
   }
 
   async function copyText(text) {
+    if (NATIVE && NATIVE.copy) { try { NATIVE.copy(String(text)); toast('Copied'); return; } catch (e) { /* fall back */ } }
     try { await navigator.clipboard.writeText(text); toast('Copied'); return; } catch (e) { /* fall back */ }
     const ta = document.createElement('textarea');
     ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
@@ -878,7 +940,45 @@
   fit();
   render(true);
 
-  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  /* ---------- Android app hooks ---------- */
+  if (NATIVE) {
+    // Back button: close a dialog or sheet first; otherwise the app goes to the background.
+    window.__duetBack = function () {
+      if (!$('#confirm').hidden) { $('#confirm-no').click(); return true; }
+      if (openSheet) { closeSheets(); return true; }
+      return false;
+    };
+    // Colour the phone's status and navigation bars to match the open tab.
+    const paintBars = () => {
+      if (!NATIVE.bars) return;
+      try {
+        const top = getComputedStyle($('#top')).getPropertyValue('--acc').trim();
+        const nav = getComputedStyle(document.body).getPropertyValue('--panel').trim();
+        NATIVE.bars(top || '#000000', nav || '#ffffff');
+      } catch (e) { /* bars keep their colour */ }
+    };
+    new MutationObserver(paintBars).observe(document.body, { attributes: true, attributeFilter: ['data-tab'] });
+    if (window.matchMedia) { const mq = window.matchMedia('(prefers-color-scheme: dark)'); if (mq.addEventListener) mq.addEventListener('change', paintBars); }
+    paintBars();
+    // Self-check used by the build: sends one request to each company with a made-up key, through the
+    // app's own network path, and logs what came back. It reads and writes no saved keys or chats.
+    window.__duetSelfTest = async function () {
+      const hi = [{ role: 'user', content: 'hi' }];
+      for (const [p, fn, model, key] of [['claude', callClaude, 'claude-haiku-5-5', 'sk-ant-selftest-not-a-key'], ['openai', callOpenAI, 'gpt-6.2-sol', 'sk-selftest-not-a-key']]) {
+        try {
+          await fn({ key, model, messages: hi, onText() {} });
+          console.log('SELFTEST ' + p + ' unexpected-success');
+        } catch (e) {
+          const info = e instanceof ApiError ? e.info : explain(p, {});
+          console.log('SELFTEST ' + p + ' result=' + info.title + ' | ' + String(info.detail || '').slice(0, 140));
+        }
+      }
+      console.log('SELFTEST done');
+    };
+    window.__duetTab = id => { if (IDS.indexOf(id) >= 0) switchTab(id); };
+  }
+
+  if (!NATIVE && 'serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('sw.js').catch(() => { /* the app still works without it */ });
   }
 })();

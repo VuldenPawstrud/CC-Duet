@@ -1,0 +1,76 @@
+name: Build Android app
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - 'index.html'
+      - 'app.js'
+      - 'style.css'
+      - 'icons/**'
+      - 'tests/**'
+      - '.github/workflows/android-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run the app's checks (web and Android modes)
+        working-directory: tests
+        run: |
+          npm install --no-audit --no-fund
+          node test.js ..
+          NATIVE=1 node test.js ..
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Put the chat screens inside the app
+        run: |
+          rm -rf android/app/src/main/assets/www
+          mkdir -p android/app/src/main/assets/www
+          cp -r index.html style.css app.js manifest.webmanifest icons android/app/src/main/assets/www/
+
+      - name: Build the app (unsigned)
+        run: gradle -p android assembleRelease --no-daemon --stacktrace
+
+      - name: Save the unsigned app to the builds branch
+        run: |
+          APK=android/app/build/outputs/apk/release/app-release-unsigned.apk
+          ls -la "$APK"
+          cp "$APK" /tmp/CC-Duet-unsigned.apk
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for i in 1 2 3; do
+            if git ls-remote --exit-code --heads origin builds >/dev/null; then
+              git fetch --depth 1 origin builds && git switch -f builds
+            else
+              git switch --orphan builds && (git rm -rf --quiet . || true)
+            fi
+            git clean -fdx -q
+            mkdir -p unsigned
+            cp /tmp/CC-Duet-unsigned.apk unsigned/CC-Duet-unsigned.apk
+            echo "${GITHUB_SHA}" > unsigned/source-commit.txt
+            git add unsigned
+            git commit -m "Unsigned app built from ${GITHUB_SHA}" || exit 0
+            git push origin builds && exit 0
+            git reset --hard -q; sleep 5
+          done
+          exit 1

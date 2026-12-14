@@ -1,0 +1,54 @@
+name: Make preview pictures
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'index.html'
+      - 'app.js'
+      - 'style.css'
+      - 'tests/previews.js'
+      - '.github/workflows/previews.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  previews:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install a headless browser
+        run: |
+          mkdir -p /tmp/pw && cd /tmp/pw
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund playwright@1.49.0
+          npx playwright install --with-deps chromium
+      - name: Take the pictures
+        run: |
+          python3 -m http.server 8080 --bind 127.0.0.1 >/dev/null 2>&1 &
+          sleep 2
+          NODE_PATH=/tmp/pw/node_modules node tests/previews.js http://127.0.0.1:8080/index.html /tmp/previews
+          ls -la /tmp/previews
+      - name: Save the pictures to the builds branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for i in 1 2 3; do
+            if git ls-remote --exit-code --heads origin builds >/dev/null; then
+              git fetch --depth 1 origin builds && git switch -f builds
+            else
+              git switch --orphan builds && (git rm -rf --quiet . || true)
+            fi
+            git clean -fdx -q
+            rm -rf previews && cp -r /tmp/previews previews
+            git add previews
+            git commit -m "Preview pictures from ${GITHUB_SHA}" || exit 0
+            git push origin builds && exit 0
+            git reset --hard -q; sleep 5
+          done
+          exit 1

@@ -1,0 +1,66 @@
+name: Test signed Android app
+
+on:
+  push:
+    branches: [builds]
+    paths:
+      - 'signed/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: builds
+
+      - name: Check the app's signature
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          mkdir -p results
+          "$BT/apksigner" verify --verbose --print-certs signed/CC-Duet.apk | tee results/signature.txt
+          "$BT/aapt2" dump badging signed/CC-Duet.apk | head -12 | tee results/badging.txt
+
+      - name: Turn on fast emulation
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install and run on an Android 14 phone emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: |
+            adb install -r signed/CC-Duet.apk
+            adb logcat -c
+            adb shell am start -W -n com.vulden.ccduet/.MainActivity --ez selftest true
+            sleep 30
+            adb exec-out screencap -p > results/claude-tab.png
+            adb shell am start -n com.vulden.ccduet/.MainActivity --es tab openai
+            sleep 4
+            adb exec-out screencap -p > results/chatgpt-tab.png
+            adb shell cmd uimode night yes
+            sleep 8
+            adb exec-out screencap -p > results/chatgpt-tab-dark.png
+            adb logcat -d -s CCDuet:I > results/selftest.txt || true
+            adb logcat -d | grep -iE "FATAL|AndroidRuntime|ccduet" | tail -60 > results/log-excerpt.txt || true
+            cat results/selftest.txt
+
+      - name: Save the results
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results || true
+          git commit -m "Test results for signed app" || exit 0
+          git push origin builds
