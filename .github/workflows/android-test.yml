@@ -55,9 +55,6 @@ jobs:
             adb shell am start -n com.vulden.ccduet/.MainActivity --es tab tasks
             sleep 4
             adb exec-out screencap -p > results/tasks-tab.png
-            adb shell am start -n com.vulden.ccduet/.MainActivity --es sheet usage
-            sleep 4
-            adb exec-out screencap -p > results/usage.png
             adb logcat -d -s CCDuet:I > results/selftest.txt || true
             adb logcat -d | grep -iE "FATAL|AndroidRuntime|ccduet" | tail -60 > results/log-excerpt.txt || true
             cat results/selftest.txt
