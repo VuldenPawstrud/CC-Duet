@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>CC Duet</title>
+<meta name="claude:search" content="CC Duet (Claude &amp; ChatGPT Duet) is a phone chat app with two separate tabs, one for Claude and one for ChatGPT, so the two conversations never mix. Each tab has its own colour, chat history, model choice and API key, with streaming replies and a new chat button. It works like a home screen app, similar to the official Claude and ChatGPT apps side by side.">
+<meta name="description" content="Chat with Claude and ChatGPT in separate tabs.">
+<meta name="theme-color" content="#16130f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="CC Duet">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png" sizes="192x192">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-tab="claude">
+<div id="app">
+  <header id="top">
+    <button class="icon" id="btn-chats" aria-label="Your chats">
+      <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
+    </button>
+    <div id="who">
+      <div id="who-name">Claude</div>
+      <button id="who-model" aria-label="Change model">claude-opus-5-5</button>
+    </div>
+    <button class="icon" id="btn-new" aria-label="New chat">
+      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+    <button class="icon" id="btn-settings" aria-label="Settings">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/></svg>
+    </button>
+  </header>
+
+  <main id="scroll">
+    <div id="messages" aria-live="polite"></div>
+  </main>
+
+  <form id="composer" autocomplete="off">
+    <textarea id="input" rows="1" placeholder="Message Claude" enterkeyhint="send" aria-label="Message"></textarea>
+    <button type="submit" id="send" aria-label="Send">
+      <svg class="i-send" viewBox="0 0 24 24"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg>
+      <svg class="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
+    </button>
+  </form>
+
+  <nav id="tabs" role="tablist" aria-label="Assistant">
+    <button role="tab" id="tab-claude" data-p="claude" aria-selected="true">
+      <span class="mark mark-claude"></span><span>Claude</span><span class="dot" hidden></span>
+    </button>
+    <button role="tab" id="tab-openai" data-p="openai" aria-selected="false">
+      <span class="mark mark-openai"></span><span>ChatGPT</span><span class="dot" hidden></span>
+    </button>
+  </nav>
+</div>
+
+<div id="scrim" hidden></div>
+
+<aside id="drawer" class="sheet-left" hidden aria-label="Your chats">
+  <div class="sheet-head">
+    <h2 id="drawer-title">Claude chats</h2>
+    <button class="icon" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  </div>
+  <button id="drawer-new" class="wide">New chat</button>
+  <ul id="chat-list"></ul>
+  <button id="clear-all" class="link danger">Delete all Claude chats</button>
+</aside>
+
+<section id="settings" class="sheet-bottom" hidden aria-label="Settings">
+  <div class="sheet-head">
+    <h2>Settings</h2>
+    <button class="icon" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  </div>
+  <div id="settings-body"></div>
+  <p class="fine">Your keys and chats stay on this phone, in this app only. They are sent only to Anthropic (for Claude) and OpenAI (for ChatGPT).</p>
+</section>
+
+<div id="confirm" class="dialog" hidden role="dialog" aria-modal="true">
+  <p id="confirm-text"></p>
+  <div class="row">
+    <button id="confirm-no" class="ghost">Cancel</button>
+    <button id="confirm-yes" class="danger-fill">Delete</button>
+  </div>
+</div>
+
+<div id="toast" role="status" hidden></div>
+
+<script src="app.js"></script>
+</body>
+</html>
