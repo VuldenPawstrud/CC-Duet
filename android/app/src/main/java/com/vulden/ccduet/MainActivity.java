@@ -130,8 +130,11 @@ public class MainActivity extends Activity {
         }
         if (intent != null && web != null) {
             String tab = intent.getStringExtra("tab");
-            if ("claude".equals(tab) || "openai".equals(tab)) {
+            if ("claude".equals(tab) || "duet".equals(tab) || "openai".equals(tab) || "tasks".equals(tab)) {
                 web.evaluateJavascript("window.__duetTab && window.__duetTab('" + tab + "')", null);
+            }
+            if ("usage".equals(intent.getStringExtra("sheet"))) {
+                web.evaluateJavascript("window.__duetSheet && window.__duetSheet('usage')", null);
             }
         }
     }
