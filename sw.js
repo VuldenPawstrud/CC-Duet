@@ -1,5 +1,5 @@
 /* Keeps the app itself available offline. Chats go straight to Anthropic and OpenAI and are never cached here. */
-const CACHE = 'ccduet-v2';
+const CACHE = 'ccduet-v3';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {

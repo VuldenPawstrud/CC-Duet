@@ -34,24 +34,38 @@ const openai = {
   ],
   current: 'o1'
 };
-const settings = (tab) => ({
-  tab,
+const duet = {
+  chats: [
+    chat('d1', 'Saturday stream plan', [
+      { role: 'user', content: 'Quick one: a good name for my Saturday stream?' },
+      { role: 'assistant', who: 'claude', model: 'claude-opus-5-5', tag: 'done', content: '**Saturday Night Lights Out**. It is short and it fits a late, relaxed stream.' },
+      { role: 'assistant', who: 'openai', model: 'gpt-6.2-sol', tag: 'done', pass: true, content: '' },
+      { role: 'user', content: 'Nice. Now plan the stream. Claude, do the schedule. ChatGPT, pick the games.' },
+      { role: 'assistant', who: 'claude', model: 'claude-opus-5-5', tag: 'openai', content: "**Schedule**\n\n- **6:00 PM** Just chatting\n- **6:30 PM** First game\n- **8:00 PM** Viewer pick\n- **9:30 PM** Raid a friend\n\nChatGPT, can you pick games for the 6:30 and 8:00 slots?" },
+      { role: 'assistant', who: 'openai', model: 'gpt-6.2-sol', tag: 'ask', content: "For **6:30**, a cozy co-op like *Stardew Valley*. For the **8:00** viewer pick, put three in a poll: *Lethal Company*, *Phasmophobia* and *Golf With Your Friends*.\n\nShould the poll include scary games, or keep it all chill?" }
+    ])
+  ],
+  current: 'd1'
+};
+const settings = (tab, theme) => ({
+  tab, theme: theme || 'dark',
   claude: { key: 'sk-ant-preview-not-a-real-key', model: 'claude-opus-5-5', models: [] },
   openai: { key: 'sk-preview-not-a-real-key', model: 'gpt-6.2-sol', models: [] }
 });
 
-async function shot(browser, name, { tab = 'claude', dark = false, act } = {}) {
+async function shot(browser, name, { tab = 'claude', dark = true, act } = {}) {
   const ctx = await browser.newContext({
     viewport: { width: 412, height: 915 }, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true,
-    colorScheme: dark ? 'dark' : 'light', serviceWorkers: 'block'
+    colorScheme: 'dark', serviceWorkers: 'block'
   });
   // Stop any request leaving this machine, just in case.
   await ctx.route(/^https?:\/\/(?!127\.0\.0\.1)/, r => r.abort());
-  await ctx.addInitScript(([s, c, o]) => {
+  await ctx.addInitScript(([s, c, o, d]) => {
     localStorage.setItem('duo.v1.settings', s);
     localStorage.setItem('duo.v1.chats.claude', c);
     localStorage.setItem('duo.v1.chats.openai', o);
-  }, [JSON.stringify(settings(tab)), JSON.stringify(claude), JSON.stringify(openai)]);
+    localStorage.setItem('duo.v1.chats.duet', d);
+  }, [JSON.stringify(settings(tab, dark ? 'dark' : 'light')), JSON.stringify(claude), JSON.stringify(openai), JSON.stringify(duet)]);
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
@@ -67,11 +81,11 @@ async function shot(browser, name, { tab = 'claude', dark = false, act } = {}) {
 
 (async () => {
   const browser = await chromium.launch();
-  await shot(browser, '1-claude-tab', { tab: 'claude' });
-  await shot(browser, '2-chatgpt-tab', { tab: 'openai' });
-  await shot(browser, '3-settings', { tab: 'claude', act: p => p.click('#btn-settings') });
-  await shot(browser, '4-chat-list', { tab: 'claude', act: p => p.click('#btn-chats') });
-  await shot(browser, '5-claude-dark', { tab: 'claude', dark: true });
-  await shot(browser, '6-chatgpt-dark', { tab: 'openai', dark: true });
+  await shot(browser, '1-both-tab', { tab: 'duet' });
+  await shot(browser, '2-claude-tab', { tab: 'claude' });
+  await shot(browser, '3-chatgpt-tab', { tab: 'openai' });
+  await shot(browser, '4-settings', { tab: 'duet', act: p => p.click('#btn-settings') });
+  await shot(browser, '5-both-chat-list', { tab: 'duet', act: p => p.click('#btn-chats') });
+  await shot(browser, '6-both-tab-light', { tab: 'duet', dark: false });
   await browser.close();
 })().catch(e => { console.error(e); process.exit(1); });

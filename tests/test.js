@@ -417,6 +417,160 @@ if (process.env.NATIVE) test('android: back button closes sheets, bars follow th
   assert(!Object.keys(app.dump()).some(k => /key/.test(app.dump()[k] || '')) || !JSON.stringify(app.dump()).includes('selftest'), 'self-check saves nothing');
 });
 
+test('both: tags are read and hidden, history is labelled, the right one goes first', () => {
+  const { parseTag, hideTag, duetHistory, pickLead, duetSystem } = duo;
+  assert.deepStrictEqual(parseTag('Here you go.\n[DONE]', 'claude'), { text: 'Here you go.', tag: 'done' });
+  assert.deepStrictEqual(parseTag('Which city?\n[ASK USER]', 'openai'), { text: 'Which city?', tag: 'ask' });
+  assert.deepStrictEqual(parseTag('Can you check this?\n[TO CHATGPT]', 'claude'), { text: 'Can you check this?', tag: 'openai' });
+  assert.deepStrictEqual(parseTag('[PASS]', 'openai'), { text: '', tag: 'pass' });
+  assert.deepStrictEqual(parseTag('  ', 'openai'), { text: '', tag: 'pass' });
+  assert.deepStrictEqual(parseTag('[Claude]: Hi there', 'claude'), { text: 'Hi there', tag: 'done' }, 'no tag means done, label removed');
+  assert.deepStrictEqual(parseTag('Me again [TO CLAUDE]', 'claude'), { text: 'Me again', tag: 'done' }, "can't hand a turn to itself");
+  assert.strictEqual(parseTag('See [1] and [2]', 'claude').text, 'See [1] and [2]');
+  assert.strictEqual(hideTag('All set.\n[DO'), 'All set.');
+  assert.strictEqual(hideTag('All set.\n[TO CHAT'), 'All set.');
+  assert.strictEqual(hideTag('Look at [1]'), 'Look at [1]');
+  assert.strictEqual(hideTag('Look at [note'), 'Look at [note');
+  const msgs = [
+    { role: 'user', content: 'Plan a trip' },
+    { role: 'assistant', who: 'claude', content: 'Day 1: museum.', tag: 'openai' },
+    { role: 'assistant', who: 'openai', content: 'Day 2: beach.', tag: 'done' },
+    { role: 'assistant', who: 'claude', content: '', pass: true, tag: 'done' },
+    { role: 'assistant', who: 'openai', content: 'x', error: { title: 'e' } }
+  ];
+  assert.deepStrictEqual(duetHistory(msgs, 'claude', 'answer'), [
+    { role: 'user', content: '[User] Plan a trip' },
+    { role: 'assistant', content: 'Day 1: museum.\n[TO CHATGPT]' },
+    { role: 'user', content: '[ChatGPT] Day 2: beach.\n[DONE]' }
+  ]);
+  const g = duetHistory(msgs.slice(0, 2), 'openai', 'reply');
+  assert.strictEqual(g.length, 1);
+  assert(g[0].content.startsWith('[User] Plan a trip\n\n[Claude] Day 1: museum.\n[TO CHATGPT]\n\n[App] Claude handed this to you'));
+  assert(duetHistory(msgs.slice(0, 1), 'openai', 'answer').length === 1);
+  const chk = duetHistory(msgs.slice(0, 2), 'openai', 'check');
+  assert(/\[App\] Claude answered above.*\[PASS\]/.test(chk[chk.length - 1].content));
+  assert.strictEqual(pickLead('ask chatgpt about it', 'openai'), 'openai');
+  assert.strictEqual(pickLead('Claude, what do you think?', 'claude'), 'claude');
+  assert.strictEqual(pickLead('what do you both think', 'claude'), 'openai', 'otherwise they take turns');
+  assert.strictEqual(pickLead('hello', undefined), 'claude');
+  assert(duetSystem('claude').includes('[TO CHATGPT]') && duetSystem('openai').includes('[TO CLAUDE]'));
+  assert(duetSystem('openai').includes('Never repeat'));
+});
+
+test('both: one answers and hands off, the other replies, checks pass quietly, stop when they need you', async () => {
+  const replies = { claude: [], openai: [] };
+  const f = makeFetch(url => {
+    const who = url.includes('anthropic') ? 'claude' : 'openai';
+    const text = replies[who].shift() || '[PASS]';
+    return { chunks: sse(who === 'claude' ? claudeEvents(text) : openaiEvents(text)) };
+  });
+  const app = boot(f, { 'duo.v1.settings': JSON.stringify({ claude: { key: 'sk-ant-a' }, openai: { key: 'sk-b' } }) });
+  click(app, app.$('#tab-duet'));
+  assert.strictEqual(app.d.body.dataset.tab, 'duet');
+  assert.strictEqual(app.$('#who-name').textContent, 'Claude + ChatGPT');
+  assert.strictEqual(app.$('#input').placeholder, 'Message both');
+  assert(app.$('.empty').textContent.includes('Both answer here'));
+  // 1: Claude answers and hands a part to ChatGPT, ChatGPT does it and is done. No third turn.
+  replies.claude.push('I will do the outline.\n[TO CHATGPT]');
+  replies.openai.push('Here is the intro you asked for.\n[DONE]');
+  type(app, 'Write a short essay plan'); submit(app);
+  await waitFor(() => !app.$('#send').classList.contains('stop'));
+  assert.strictEqual(f.calls.length, 2);
+  assert(f.calls[0].url.includes('anthropic') && f.calls[1].url.includes('openai'));
+  assert(f.calls[0].body.system.includes('group chat'), 'shared-chat instructions are sent');
+  assert(f.calls[1].body.instructions.includes('group chat'));
+  assert.deepStrictEqual(f.calls[0].body.messages, [{ role: 'user', content: '[User] Write a short essay plan' }]);
+  assert(f.calls[1].body.input[0].content.includes('[Claude] I will do the outline.\n[TO CHATGPT]'));
+  let bots = [...app.d.querySelectorAll('.msg.bot')];
+  assert.deepStrictEqual(bots.map(b => b.dataset.who), ['claude', 'openai']);
+  assert.strictEqual(bots[0].querySelector('.bubble').textContent, 'I will do the outline.', 'tag is not shown');
+  assert.strictEqual(bots[0].querySelector('.tag').textContent, 'Asked ChatGPT');
+  assert(!app.d.body.textContent.includes('[DONE]'));
+  // 2: ChatGPT goes first this time (they take turns); Claude checks and has nothing to add.
+  replies.openai.push('Sure, here are 3 ideas.\n[DONE]');
+  replies.claude.push('[PASS]');
+  type(app, 'Any title ideas?'); submit(app);
+  await waitFor(() => !app.$('#send').classList.contains('stop'));
+  assert.strictEqual(f.calls.length, 4);
+  assert(f.calls[2].url.includes('openai') && f.calls[3].url.includes('anthropic'));
+  assert(/\[App\] ChatGPT answered above/.test(f.calls[3].body.messages[f.calls[3].body.messages.length - 1].content));
+  assert.strictEqual(f.calls[3].body.messages[f.calls[3].body.messages.length - 1].role, 'user', 'Claude is never sent a prefilled last turn');
+  bots = [...app.d.querySelectorAll('.msg.bot')];
+  assert(bots[3].classList.contains('pass') && bots[3].textContent.includes('Claude had nothing to add'));
+  // 3: asked by name, Claude goes first and needs the user: nobody else speaks.
+  replies.claude.push('Do you want it formal or casual?\n[ASK USER]');
+  type(app, 'Claude, write the first line'); submit(app);
+  await waitFor(() => !app.$('#send').classList.contains('stop'));
+  assert.strictEqual(f.calls.length, 5);
+  bots = [...app.d.querySelectorAll('.msg.bot')];
+  assert.strictEqual(bots[bots.length - 1].querySelector('.tag.ask').textContent, 'Waiting for you');
+  // 4: they keep handing off: it stops after 6 turns with a note.
+  for (let i = 0; i < 4; i++) { replies.claude.push('Over to you.\n[TO CHATGPT]'); replies.openai.push('Back to you.\n[TO CLAUDE]'); }
+  type(app, 'casual'); submit(app);
+  await waitFor(() => !app.$('#send').classList.contains('stop'));
+  assert.strictEqual(f.calls.length, 11);
+  const notes = [...app.d.querySelectorAll('.note')].map(n => n.textContent);
+  assert(notes.some(t => t.includes("They paused here")));
+  // other tabs stay empty and the shared chat is saved on its own
+  const s = app.dump();
+  assert.strictEqual(JSON.parse(s['duo.v1.chats.duet']).chats[0].messages.filter(m => m.role === 'user').length, 4);
+  assert(!s['duo.v1.chats.claude'] || JSON.parse(s['duo.v1.chats.claude']).chats.length === 0);
+  // reload keeps it
+  const again = boot(makeFetch(() => ({ chunks: [] })), s);
+  assert.strictEqual(again.d.body.dataset.tab, 'duet');
+  assert(again.d.querySelectorAll('.msg.bot').length >= 10);
+  assert.deepStrictEqual(app.errors, []);
+});
+
+test('both: needs both keys, stop ends the whole exchange, errors offer Try again, dark mode setting', async () => {
+  let slow = true, fail = false;
+  const f = makeFetch(url => {
+    if (fail) return { status: 401, json: { type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } } };
+    return { chunks: sse(url.includes('anthropic') ? claudeEvents(slow ? 'C'.repeat(300) : 'Fine.\n[DONE]') : openaiEvents('[PASS]'), { split: 'event' }), delay: slow ? 8 : 1 };
+  });
+  const app = boot(f, { 'duo.v1.settings': JSON.stringify({ tab: 'duet', claude: { key: 'sk-ant-a' } }) });
+  assert.strictEqual(app.d.documentElement.dataset.theme, 'dark', 'dark by default');
+  assert(app.$('.empty').textContent.includes('Add your OpenAI key'));
+  type(app, 'hi'); submit(app);
+  assert.strictEqual(f.calls.length, 0);
+  assert(!app.$('#settings').hidden);
+  // theme buttons
+  const light = app.$('#settings .seg [data-theme=light]');
+  click(app, light);
+  assert.strictEqual(app.d.documentElement.dataset.theme, 'light');
+  assert.strictEqual(JSON.parse(app.dump()['duo.v1.settings']).theme, 'light');
+  assert.strictEqual(light.getAttribute('aria-checked'), 'true');
+  click(app, app.$('#settings .seg [data-theme=dark]'));
+  const k = app.$('#key-openai'); k.value = 'sk-b'; k.dispatchEvent(new app.w.Event('input', { bubbles: true }));
+  click(app, app.$('#settings [data-close]'));
+  // stop mid-way: no second AI is called
+  submit(app);
+  await waitFor(() => f.calls.length === 1);
+  await sleep(30);
+  submit(app); // the send button is the stop button now
+  await waitFor(() => !app.$('#send').classList.contains('stop'));
+  await sleep(30);
+  assert.strictEqual(f.calls.length, 1);
+  assert(app.$('.note').textContent.includes('You stopped'));
+  // an error stops the exchange and Try again reruns from the user's message
+  fail = true;
+  type(app, 'again'); submit(app);
+  await waitFor(() => !app.$('#send').classList.contains('stop'));
+  assert.strictEqual(f.calls.length, 2);
+  assert(app.$('.err').textContent.includes('key'));
+  fail = false; slow = false;
+  click(app, app.$('.err [data-act=retry]'));
+  await waitFor(() => !app.$('#send').classList.contains('stop'));
+  await sleep(20);
+  const bots = [...app.d.querySelectorAll('.msg.bot')];
+  assert(!app.$('.err'), 'the failed reply is replaced');
+  assert(bots.some(b => b.textContent.includes('Fine.')));
+  // the drawer lists shared chats
+  click(app, app.$('#btn-chats'));
+  assert.strictEqual(app.$('#drawer-title').textContent, 'Chats with both');
+  assert.deepStrictEqual(app.errors, []);
+});
+
 test('app: delete everything clears keys and chats', async () => {
   const app = boot(makeFetch(() => ({ chunks: sse(claudeEvents('x')) })), { 'duo.v1.settings': JSON.stringify({ claude: { key: 'a' }, openai: { key: 'b' } }) });
   type(app, 'hi'); submit(app);

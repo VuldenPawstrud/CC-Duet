@@ -100,6 +100,10 @@
     }
   };
   const IDS = ['claude', 'openai'];
+  // Tabs in the order they sit on screen. "duet" is the shared chat where both answer.
+  const TABS = ['claude', 'duet', 'openai'];
+  const TAB_NAME = { claude: 'Claude', openai: 'ChatGPT', duet: 'Both' };
+  const other = who => (who === 'claude' ? 'openai' : 'claude');
 
   // Claude models that accept server-side refusal fallbacks.
   const FALLBACK_MODELS = /^claude-(opus-5-5|opus-5|fable-5-2|fable-5-1|sonnet-5-5)$/;
@@ -109,6 +113,88 @@
     const date = d.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
     const who = p === 'claude' ? 'Claude, made by Anthropic' : 'ChatGPT, made by OpenAI';
     return `You are ${who}, chatting with the user in a phone app. Today is ${date}. Use Markdown when it helps, and keep answers easy to read on a small screen.`;
+  }
+
+  /* ---------- the shared "Both" chat ---------- */
+  const TAG_WORDS = ['DONE', 'PASS', 'ASK USER', 'TO CLAUDE', 'TO CHATGPT'];
+  const TAG_TEXT = { done: '[DONE]', pass: '[PASS]', ask: '[ASK USER]', claude: '[TO CLAUDE]', openai: '[TO CHATGPT]' };
+
+  function duetSystem(who) {
+    const d = new Date();
+    const date = d.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+    const me = who === 'claude' ? 'Claude, made by Anthropic' : 'ChatGPT, made by OpenAI';
+    const them = who === 'claude' ? 'ChatGPT' : 'Claude';
+    const THEM = them.toUpperCase();
+    return `You are ${me}. You're in a group chat inside a phone app with the user and ${them} (the other AI). Today is ${date}.
+Messages from the others reach you labelled [User] or [${them}]. Notes labelled [App] come from the app, not from a person.
+How to work together:
+- Never repeat, summarise or re-explain what ${them} already said. Build on it, fix it if it's wrong, or take a different part of the job.
+- If the request has several parts, do the parts that suit you and leave the rest to ${them} by name.
+- You may talk to ${them} directly when that helps, for example to ask for a check, a second opinion or a part of the work.
+- Keep replies short and easy to read on a phone. Use Markdown when it helps. Don't start your reply with a label like [${who === 'claude' ? 'Claude' : 'ChatGPT'}].
+End every reply with exactly one of these tags on its own last line:
+[DONE] when nothing more is needed from you for now.
+[ASK USER] when you need the user's answer or choice before anyone goes on. Put your question just above the tag.
+[TO ${THEM}] when you want ${them} to answer you or take a part next.
+When the app asks you to check ${them}'s answer and you have nothing important to add, reply with only [PASS].`;
+  }
+
+  // Reads the tag at the end of a reply in the shared chat. Returns the reply without it.
+  function parseTag(text, who) {
+    let t = String(text || '').replace(/^\s*\[(claude|chatgpt)\]\s*:?\s*/i, '');
+    let tag = null;
+    const re = /\[\s*(DONE|PASS|ASK[ _]USER|TO[ _]CLAUDE|TO[ _]CHATGPT)\s*\]\s*$/i;
+    let m;
+    while ((m = t.match(re))) {
+      const w = m[1].toUpperCase().replace('_', ' ');
+      if (!tag) tag = w === 'DONE' ? 'done' : w === 'PASS' ? 'pass' : w === 'ASK USER' ? 'ask' : w === 'TO CLAUDE' ? 'claude' : 'openai';
+      t = t.slice(0, m.index).replace(/\s+$/, '');
+    }
+    if (tag === who) tag = 'done'; // can't hand a turn to itself
+    if (!t.trim()) return { text: '', tag: 'pass' };
+    if (tag === 'pass') tag = 'done';
+    return { text: t.trim(), tag: tag || 'done' };
+  }
+
+  // While a reply streams, hide a tag that is still being typed at the end.
+  function hideTag(text) {
+    const t = String(text || '');
+    const m = t.match(/\[[A-Za-z _]*\]?\s*$/);
+    if (!m) return t;
+    const inside = m[0].replace(/[\[\]\s]+$/, '').slice(1).replace('_', ' ').toUpperCase();
+    return TAG_WORDS.some(w => w.startsWith(inside.trim())) ? t.slice(0, m.index).replace(/\s+$/, '') : t;
+  }
+
+  // The shared chat as one AI sees it: its own replies as its turns, everyone else's as labelled user turns.
+  function duetHistory(messages, who, mode) {
+    const name = { claude: 'Claude', openai: 'ChatGPT' };
+    const out = [];
+    const add = (role, text) => {
+      const last = out[out.length - 1];
+      if (last && last.role === role) last.content += '\n\n' + text; else out.push({ role, content: text });
+    };
+    for (const m of messages) {
+      if (m.pending) continue;
+      if (m.role === 'user') { const t = (m.content || '').trim(); if (t) add('user', '[User] ' + t); continue; }
+      if (m.role !== 'assistant' || m.error || m.pass || !(m.content || '').trim()) continue;
+      const tag = m.tag && TAG_TEXT[m.tag] ? '\n' + TAG_TEXT[m.tag] : '';
+      if (m.who === who) add('assistant', m.content.trim() + tag);
+      else add('user', `[${name[m.who] || 'AI'}] ` + m.content.trim() + tag);
+    }
+    while (out.length && out[0].role !== 'user') out.shift();
+    const them = name[other(who)];
+    if (mode === 'check') add('user', `[App] ${them} answered above. Only add what's missing or fix what's wrong. If there's nothing important to add, reply with only [PASS].`);
+    else if (mode === 'reply') add('user', `[App] ${them} handed this to you. Reply to them and the user.`);
+    else if (out.length && out[out.length - 1].role !== 'user') add('user', '[App] Please go on.');
+    return out;
+  }
+
+  // Who answers first: the one the user names, or else they take turns.
+  function pickLead(text, last) {
+    const c = /\bclaude\b/i.test(text), g = /\b(chat\s?gpt|gpt|openai)\b/i.test(text);
+    if (c && !g) return 'claude';
+    if (g && !c) return 'openai';
+    return last === 'claude' ? 'openai' : 'claude';
   }
 
   /* ---------- storage (falls back to memory if the browser refuses) ---------- */
@@ -342,7 +428,7 @@
   }
 
   /* ---------- API calls ---------- */
-  async function callClaude({ key, model, messages, signal, onText }) {
+  async function callClaude({ key, model, messages, signal, onText, system }) {
     const send = async useFallbacks => {
       const headers = {
         'content-type': 'application/json',
@@ -350,7 +436,7 @@
         'anthropic-version': '2026-10-21',
         'anthropic-dangerous-direct-browser-access': 'true'
       };
-      const body = { model, max_tokens: 16000, stream: true, system: systemPrompt('claude'), messages };
+      const body = { model, max_tokens: 16000, stream: true, system: system || systemPrompt('claude'), messages };
       if (useFallbacks) { headers['anthropic-beta'] = 'server-side-fallback-2026-07-01'; body.fallbacks = 'default'; }
       return netFetch(BASES.claude + '/v1/messages', { method: 'POST', signal, headers, body: JSON.stringify(body) });
     };
@@ -377,11 +463,11 @@
     return { note: null };
   }
 
-  async function callOpenAI({ key, model, messages, signal, onText }) {
+  async function callOpenAI({ key, model, messages, signal, onText, system }) {
     const res = await netFetch(BASES.openai + '/v1/responses', {
       method: 'POST', signal,
       headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
-      body: JSON.stringify({ model, instructions: systemPrompt('openai'), input: messages, stream: true, store: false })
+      body: JSON.stringify({ model, instructions: system || systemPrompt('openai'), input: messages, stream: true, store: false })
     });
     if (!res.ok) throw await httpError('openai', res, model);
     let note = null;
@@ -429,20 +515,23 @@
   const CALL = { claude: callClaude, openai: callOpenAI };
 
   /* ---------- tests reach the pure parts here; the browser goes on below ---------- */
-  const api = { md, esc, inline, apiMessages, readSSE, explain, callClaude, callOpenAI, listModels, PROVIDERS, BASES };
+  const api = { md, esc, inline, apiMessages, readSSE, explain, callClaude, callOpenAI, listModels, PROVIDERS, BASES, duetSystem, parseTag, hideTag, duetHistory, pickLead };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof document === 'undefined') return;
   window.__duo = api;
 
   /* ---------- state ---------- */
   const $ = s => document.querySelector(s);
-  const defaults = () => ({ tab: 'claude', claude: { key: '', model: PROVIDERS.claude.defaultModel, models: [] }, openai: { key: '', model: PROVIDERS.openai.defaultModel, models: [] } });
+  const defaults = () => ({ tab: 'claude', theme: 'dark', claude: { key: '', model: PROVIDERS.claude.defaultModel, models: [] }, openai: { key: '', model: PROVIDERS.openai.defaultModel, models: [] } });
   const settings = Object.assign(defaults(), store.get(K.settings, {}));
   for (const p of IDS) settings[p] = Object.assign(defaults()[p], settings[p] || {});
-  if (!IDS.includes(settings.tab)) settings.tab = 'claude';
+  if (!TABS.includes(settings.tab)) settings.tab = 'claude';
+  if (!['dark', 'light', 'system'].includes(settings.theme)) settings.theme = 'dark';
+  const applyTheme = () => { document.documentElement.dataset.theme = settings.theme; };
+  applyTheme();
 
   const data = {};
-  for (const p of IDS) {
+  for (const p of TABS) {
     const d = store.get(K.chats(p), null) || { chats: [], current: null };
     if (!Array.isArray(d.chats)) d.chats = [];
     for (const c of d.chats) {
@@ -458,7 +547,7 @@
     if (!d.chats.some(c => c.id === d.current)) d.current = null;
     data[p] = d;
   }
-  const running = { claude: null, openai: null };
+  const running = { claude: null, openai: null, duet: null };
   let tab = settings.tab;
 
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -514,11 +603,14 @@
   const toBottom = () => { scroller.scrollTop = scroller.scrollHeight; };
 
   function botHTML(p, m, i, isLast) {
-    const P = PROVIDERS[p];
+    const who = m.who || p;
+    const P = PROVIDERS[who] || PROVIDERS.claude;
+    if (m.pass && !m.pending) return `<div class="msg bot pass" data-i="${i}" data-who="${who}"><span class="mark mark-${who}"></span>${esc(P.name)} had nothing to add.</div>`;
+    const shown = m.who && m.pending ? hideTag(m.content) : m.content;
     let inner = '';
-    if (m.content) inner += md(m.content);
+    if (shown) inner += md(shown);
     if (m.pending && !m.content) inner += '<span class="typing" aria-label="Thinking"><i></i><i></i><i></i></span>';
-    const body = inner ? `<div class="bubble${m.pending && m.content ? ' cursor-wrap' : ''}">${inner}</div>` : '';
+    const body = inner ? `<div class="bubble${m.pending && shown ? ' cursor-wrap' : ''}">${inner}</div>` : '';
     let err = '';
     if (m.error) {
       const act = m.error.action === 'settings' ? '<button type="button" class="ghost" data-act="settings">Open Settings</button>'
@@ -528,28 +620,35 @@
         `<div class="row">${isLast ? '<button type="button" class="retry" data-act="retry">Try again</button>' : ''}${act}</div></div>`;
     }
     const note = m.note ? `<div class="note">${esc(m.note)}</div>` : '';
+    const tag = m.pending || m.error ? '' : m.tag === 'ask' ? '<div class="tag ask">Waiting for you</div>'
+      : (m.tag === 'claude' || m.tag === 'openai') ? `<div class="tag">Asked ${esc(PROVIDERS[m.tag].name)}</div>` : '';
     const tools = !m.pending && m.content ? `<div class="tools"><button type="button" data-act="copy">Copy</button>${isLast && !m.error ? '<button type="button" data-act="redo">Try again</button>' : ''}</div>` : '';
-    return `<div class="msg bot" data-i="${i}"><div class="who"><span class="mark mark-${p}"></span>${esc(P.name)}${m.model ? ` <span style="font-weight:400">· ${esc(m.model)}</span>` : ''}</div>${body}${note}${err}${tools}</div>`;
+    return `<div class="msg bot" data-i="${i}" data-who="${who}"><div class="who"><span class="mark mark-${who}"></span>${esc(P.name)}${m.model ? ` <span style="font-weight:400">· ${esc(m.model)}</span>` : ''}</div>${body}${tag}${note}${err}${tools}</div>`;
   }
 
   function render(stick) {
-    const p = tab, P = PROVIDERS[p];
+    const p = tab, P = PROVIDERS[p], duet = p === 'duet';
     const keep = stick || nearBottom();
     document.body.dataset.tab = p;
-    $('#who-name').textContent = P.name;
-    $('#who-model').textContent = settings[p].model;
-    $('#input').placeholder = 'Message ' + P.name;
-    for (const id of IDS) {
+    $('#who-name').textContent = duet ? 'Claude + ChatGPT' : P.name;
+    $('#who-model').textContent = duet ? `${settings.claude.model.replace(/^claude-/, '')} + ${settings.openai.model}` : settings[p].model;
+    $('#input').placeholder = duet ? 'Message both' : 'Message ' + P.name;
+    for (const id of TABS) {
       const b = $('#tab-' + id);
       b.setAttribute('aria-selected', String(id === p));
       b.querySelector('.dot').hidden = !(running[id] && id !== p);
     }
     const meta = document.querySelector('meta[name=theme-color]');
-    if (meta) meta.content = p === 'claude' ? '#d97757' : '#10a37f';
+    if (meta) meta.content = p === 'openai' ? '#10a37f' : '#d97757';
 
     const chat = current(p);
     const box = $('#messages');
-    if (!chat || !chat.messages.length) {
+    if (duet && (!chat || !chat.messages.length)) {
+      const missing = IDS.filter(id => !settings[id].key).map(id => PROVIDERS[id].company);
+      box.innerHTML = `<div class="empty"><span class="mark mark-duet big"></span><h2>Claude + ChatGPT</h2>` +
+        (missing.length ? `<p>This chat needs both API keys. Add your ${esc(missing.join(' and '))} key${missing.length > 1 ? 's' : ''} to start.</p><button type="button" class="retry" data-act="settings">Add API key${missing.length > 1 ? 's' : ''}</button>`
+          : `<p>Both answer here. They split the work, check each other, and ask you when they need something. Your one-on-one chats stay in their own tabs.</p>`) + '</div>';
+    } else if (!chat || !chat.messages.length) {
       const noKey = !settings[p].key;
       box.innerHTML = `<div class="empty"><span class="mark mark-${p} big"></span><h2>${esc(P.name)}</h2>` +
         (noKey ? `<p>Add your ${esc(P.company)} API key to start chatting with ${esc(P.name)}.</p><button type="button" class="retry" data-act="settings">Add API key</button>`
@@ -574,7 +673,7 @@
   }
 
   // While a reply streams, only its bubble is redrawn, once per frame.
-  const frame = { claude: 0, openai: 0 };
+  const frame = { claude: 0, openai: 0, duet: 0 };
   function paintStream(p, chatId, i) {
     if (frame[p]) return;
     frame[p] = requestAnimationFrame(() => {
@@ -624,7 +723,10 @@
     const input = $('#input');
     const text = input.value.trim();
     if (!text) return;
-    if (!settings[p].key) { toast(`Add your ${PROVIDERS[p].company} API key first`); openSettings(p); return; }
+    if (p === 'duet') {
+      const missing = IDS.filter(id => !settings[id].key);
+      if (missing.length) { toast(`Add your ${missing.map(id => PROVIDERS[id].company).join(' and ')} API key first`); openSettings(missing[0]); return; }
+    } else if (!settings[p].key) { toast(`Add your ${PROVIDERS[p].company} API key first`); openSettings(p); return; }
     let chat = current(p);
     if (!chat) chat = newChat(p);
     if (chat.title === 'New chat') chat.title = text.replace(/\s+/g, ' ').slice(0, 60);
@@ -632,7 +734,80 @@
     input.value = '';
     store.set(K.draft(p), '');
     autosize();
-    run(p, chat);
+    if (p === 'duet') runDuet(chat, text); else run(p, chat);
+  }
+
+  // The shared chat: one answers, the other checks or takes a handed-over part, and they stop
+  // when they're done, when they need the user, or after a few turns so it can't run on.
+  const DUET_MAX_TURNS = 6;
+  async function runDuet(chat, text) {
+    const p = 'duet';
+    chat.lead = pickLead(text || '', chat.lead);
+    data[p].chats = [chat, ...data[p].chats.filter(c => c !== chat)];
+    const controller = new AbortController();
+    running[p] = { controller, chatId: chat.id };
+    let who = chat.lead, mode = 'answer', turns = 0;
+    const spoke = new Set();
+    try {
+      for (;;) {
+        const model = settings[who].model;
+        const history = duetHistory(chat.messages, who, mode);
+        const msg = { role: 'assistant', who, content: '', pending: true, model, at: Date.now() };
+        chat.messages.push(msg);
+        chat.updated = Date.now();
+        saveChats(p);
+        render(true);
+        let lastSave = Date.now(), ok = false;
+        try {
+          const r = await CALL[who]({
+            key: settings[who].key, model, messages: history, system: duetSystem(who), signal: controller.signal,
+            onText: t => {
+              msg.content += t;
+              const i = chat.messages.indexOf(msg);
+              if (i >= 0) paintStream(p, chat.id, i);
+              if (Date.now() - lastSave > 1500) { lastSave = Date.now(); saveChats(p); }
+            }
+          });
+          const parsed = parseTag(msg.content, who);
+          msg.content = parsed.text;
+          msg.tag = parsed.tag;
+          if (parsed.tag === 'pass') { msg.pass = true; msg.tag = 'done'; }
+          if (r && r.note) { msg.note = r.note; msg.pass = false; }
+          ok = true;
+        } catch (e) {
+          msg.content = parseTag(msg.content, who).text;
+          if (e && e.name === 'AbortError') {
+            msg.note = msg.content ? 'You stopped this reply.' : 'You stopped this reply before it started.';
+          } else if (e instanceof ApiError) {
+            msg.error = e.info;
+          } else {
+            msg.error = explain(who, { offline: navigator.onLine === false });
+            if (e && e.message && !/fetch|network|load failed/i.test(e.message)) msg.error.detail = e.message;
+          }
+        } finally {
+          msg.pending = false;
+          chat.updated = Date.now();
+          if (frame[p]) { cancelAnimationFrame(frame[p]); frame[p] = 0; }
+          saveChats(p);
+        }
+        turns++;
+        spoke.add(who);
+        if (!ok || msg.note || msg.tag === 'ask') break;
+        const next = other(who);
+        if (turns >= DUET_MAX_TURNS) {
+          if (msg.tag === 'claude' || msg.tag === 'openai') msg.note = 'They paused here so the back-and-forth doesn\'t run on. Send a message to keep them going.';
+          break;
+        }
+        if (msg.tag === next) { who = next; mode = 'reply'; continue; }
+        if (!spoke.has(next) && !msg.pass) { who = next; mode = 'check'; continue; }
+        break;
+      }
+    } finally {
+      running[p] = null;
+      saveChats(p);
+      render();
+      if (p !== tab) { const b = $('#tab-' + p).querySelector('.dot'); b.hidden = true; }
+    }
   }
 
   async function run(p, chat) {
@@ -686,6 +861,13 @@
     const p = tab;
     const chat = current(p);
     if (!chat || running[p]) return;
+    if (p === 'duet') {
+      while (chat.messages.length && chat.messages[chat.messages.length - 1].role === 'assistant') chat.messages.pop();
+      const lastUser = chat.messages[chat.messages.length - 1];
+      if (!lastUser) { render(); return; }
+      runDuet(chat, lastUser.content);
+      return;
+    }
     const last = chat.messages[chat.messages.length - 1];
     if (last && last.role === 'assistant') chat.messages.pop();
     if (!chat.messages.length || chat.messages[chat.messages.length - 1].role !== 'user') { render(); return; }
@@ -709,8 +891,8 @@
   }
 
   function openDrawer() {
-    const p = tab, P = PROVIDERS[p];
-    $('#drawer-title').textContent = P.name + ' chats';
+    const p = tab, P = { name: p === 'duet' ? 'shared' : TAB_NAME[p] };
+    $('#drawer-title').textContent = p === 'duet' ? 'Chats with both' : P.name + ' chats';
     $('#clear-all').textContent = `Delete all ${P.name} chats`;
     const chats = data[p].chats.filter(c => c.messages.length);
     $('#clear-all').hidden = !chats.length;
@@ -746,7 +928,9 @@
   }
 
   function openSettings(focusP) {
-    $('#settings-body').innerHTML = IDS.map(p => {
+    const themes = [['dark', 'Dark'], ['light', 'Light'], ['system', 'Like my phone']];
+    $('#settings-body').innerHTML = `<div class="group"><h3>Look</h3><div class="seg" role="radiogroup" aria-label="Colours">${themes.map(([v, l]) =>
+      `<button type="button" role="radio" data-theme="${v}" aria-checked="${settings.theme === v}">${l}</button>`).join('')}</div></div>` + IDS.map(p => {
       const P = PROVIDERS[p], s = settings[p];
       return `<div class="group" data-p="${p}" style="--c:var(--${p})">
         <h3><span class="mark mark-${p}"></span>${esc(P.name)}</h3>
@@ -816,11 +1000,12 @@
     autosize();
     render(true);
   }
-  for (const id of IDS) $('#tab-' + id).addEventListener('click', () => switchTab(id));
+  for (const id of TABS) $('#tab-' + id).addEventListener('click', () => switchTab(id));
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') closeSheets();
     if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && e.target.getAttribute && e.target.getAttribute('role') === 'tab') {
-      const next = tab === 'claude' ? 'openai' : 'claude';
+      const step = e.key === 'ArrowRight' ? 1 : TABS.length - 1;
+      const next = TABS[(TABS.indexOf(tab) + step) % TABS.length];
       switchTab(next); $('#tab-' + next).focus();
     }
   });
@@ -828,7 +1013,7 @@
   $('#btn-new').addEventListener('click', startNew);
   $('#btn-chats').addEventListener('click', openDrawer);
   $('#btn-settings').addEventListener('click', () => openSettings());
-  $('#who-model').addEventListener('click', () => { openSettings(); setTimeout(() => { const s = $('#model-' + tab); if (s) { s.scrollIntoView({ block: 'center' }); s.focus(); } }, 260); });
+  $('#who-model').addEventListener('click', () => { openSettings(); setTimeout(() => { const s = $('#model-' + (tab === 'duet' ? 'claude' : tab)); if (s) { s.scrollIntoView({ block: 'center' }); s.focus(); } }, 260); });
   $('#scrim').addEventListener('click', () => { if ($('#confirm').hidden) closeSheets(); });
   for (const b of document.querySelectorAll('[data-close]')) b.addEventListener('click', closeSheets);
   $('#drawer-new').addEventListener('click', () => { closeSheets(); startNew(); });
@@ -845,7 +1030,7 @@
 
   $('#clear-all').addEventListener('click', async () => {
     const p = tab;
-    if (!(await confirmBox(`Delete all your ${PROVIDERS[p].name} chats? This can't be undone.`, 'Delete all'))) return;
+    if (!(await confirmBox(`Delete all your ${p === 'duet' ? 'shared' : TAB_NAME[p]} chats? This can't be undone.`, 'Delete all'))) return;
     if (running[p]) running[p].controller.abort();
     data[p] = { chats: [], current: null };
     saveChats(p);
@@ -862,7 +1047,7 @@
     const el = b.closest('.msg');
     if (act === 'copy' && el && chat) copyText(chat.messages[+el.dataset.i].content);
     else if (act === 'retry' || act === 'redo') retryLast();
-    else if (act === 'settings') openSettings(tab);
+    else if (act === 'settings') openSettings(tab === 'duet' ? IDS.find(id => !settings[id].key) : tab);
     else if (act === 'new') startNew();
   });
 
@@ -896,9 +1081,16 @@
   $('#settings').addEventListener('click', async e => {
     const b = e.target.closest('button');
     if (!b) return;
+    if (b.dataset.theme) {
+      settings.theme = b.dataset.theme;
+      saveSettings();
+      applyTheme();
+      for (const x of document.querySelectorAll('#settings .seg button')) x.setAttribute('aria-checked', String(x === b));
+      return;
+    }
     if (b.id === 'reset-all') {
       if (!(await confirmBox('Delete every chat and both API keys from this phone? This can\'t be undone.', 'Delete everything'))) return;
-      for (const p of IDS) { if (running[p]) running[p].controller.abort(); data[p] = { chats: [], current: null }; saveChats(p); store.set(K.draft(p), ''); settings[p] = defaults()[p]; }
+      for (const p of TABS) { if (running[p]) running[p].controller.abort(); data[p] = { chats: [], current: null }; saveChats(p); store.set(K.draft(p), ''); if (IDS.includes(p)) settings[p] = defaults()[p]; }
       saveSettings();
       input.value = ''; autosize();
       closeSheets(); render(true);
@@ -932,7 +1124,7 @@
   input.addEventListener('focus', () => setTimeout(() => { fit(); toBottom(); }, 300));
   input.addEventListener('blur', () => setTimeout(fit, 100));
 
-  window.addEventListener('pagehide', () => { for (const p of IDS) saveChats(p); store.set(K.draft(tab), input.value); });
+  window.addEventListener('pagehide', () => { for (const p of TABS) saveChats(p); store.set(K.draft(tab), input.value); });
 
   /* ---------- start ---------- */
   input.value = store.get(K.draft(tab), '') || '';
@@ -952,12 +1144,13 @@
     const paintBars = () => {
       if (!NATIVE.bars) return;
       try {
-        const top = getComputedStyle($('#top')).getPropertyValue('--acc').trim();
+        const top = getComputedStyle($('#top')).getPropertyValue('--bar').trim() || getComputedStyle($('#top')).getPropertyValue('--acc').trim();
         const nav = getComputedStyle(document.body).getPropertyValue('--panel').trim();
         NATIVE.bars(top || '#000000', nav || '#ffffff');
       } catch (e) { /* bars keep their colour */ }
     };
     new MutationObserver(paintBars).observe(document.body, { attributes: true, attributeFilter: ['data-tab'] });
+    new MutationObserver(paintBars).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     if (window.matchMedia) { const mq = window.matchMedia('(prefers-color-scheme: dark)'); if (mq.addEventListener) mq.addEventListener('change', paintBars); }
     paintBars();
     // Self-check used by the build: sends one request to each company with a made-up key, through the
@@ -975,7 +1168,7 @@
       }
       console.log('SELFTEST done');
     };
-    window.__duetTab = id => { if (IDS.indexOf(id) >= 0) switchTab(id); };
+    window.__duetTab = id => { if (TABS.indexOf(id) >= 0) switchTab(id); };
   }
 
   if (!NATIVE && 'serviceWorker' in navigator && location.protocol === 'https:') {

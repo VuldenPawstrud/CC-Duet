@@ -1,11 +1,11 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>CC Duet</title>
-<meta name="claude:search" content="CC Duet (Claude &amp; ChatGPT Duet) is a phone chat app with two separate tabs, one for Claude and one for ChatGPT, so the two conversations never mix. Each tab has its own colour, chat history, model choice and API key, with streaming replies and a new chat button. It works like a home screen app, similar to the official Claude and ChatGPT apps side by side.">
-<meta name="description" content="Chat with Claude and ChatGPT in separate tabs.">
+<meta name="claude:search" content="CC Duet (Claude &amp; ChatGPT Duet) is a phone chat app with separate tabs for Claude and for ChatGPT, so the two conversations never mix, plus a shared "Both" tab where Claude and ChatGPT answer together, split the work, check each other and ask the user when they need something. It has a dark mode. Each tab has its own colour, chat history, model choice and API key, with streaming replies and a new chat button. It works like a home screen app, similar to the official Claude and ChatGPT apps side by side.">
+<meta name="description" content="Chat with Claude and ChatGPT in separate tabs, or with both at once.">
 <meta name="theme-color" content="#16130f">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -49,6 +49,9 @@
   <nav id="tabs" role="tablist" aria-label="Assistant">
     <button role="tab" id="tab-claude" data-p="claude" aria-selected="true">
       <span class="mark mark-claude"></span><span>Claude</span><span class="dot" hidden></span>
+    </button>
+    <button role="tab" id="tab-duet" data-p="duet" aria-selected="false">
+      <span class="mark mark-duet"></span><span>Both</span><span class="dot" hidden></span>
     </button>
     <button role="tab" id="tab-openai" data-p="openai" aria-selected="false">
       <span class="mark mark-openai"></span><span>ChatGPT</span><span class="dot" hidden></span>
