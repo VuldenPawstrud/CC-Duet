@@ -1,7 +1,4 @@
 --------- beginning of main
-12-14 20:14:46.929  2872  2872 I CCDuet  : SELFTEST claude result=Your Claude API key didn't work | invalid x-api-key
-12-14 20:14:47.717  2872  2872 I CCDuet  : SELFTEST openai result=Your ChatGPT API key didn't work | Incorrect API key provided: sk-selft*********-key. You can find your API key at https://platform.openai.com/account/api-keys.
-12-14 20:14:47.718  2872  2872 I CCDuet  : SELFTEST done
-12-14 20:15:21.039  2872  2872 I CCDuet  : SELFTEST claude result=Your Claude API key didn't work | invalid x-api-key
-12-14 20:15:21.199  2872  2872 I CCDuet  : SELFTEST openai result=Your ChatGPT API key didn't work | Incorrect API key provided: sk-selft*********-key. You can find your API key at https://platform.openai.com/account/api-keys.
-12-14 20:15:21.199  2872  2872 I CCDuet  : SELFTEST done
+12-14 20:35:32.748  2766  2766 I CCDuet  : SELFTEST claude result=Your Claude API key didn't work | invalid x-api-key
+12-14 20:35:35.071  2766  2766 I CCDuet  : SELFTEST openai result=Your ChatGPT API key didn't work | Incorrect API key provided: sk-selft*********-key. You can find your API key at https://platform.openai.com/account/api-keys.
+12-14 20:35:35.087  2766  2766 I CCDuet  : SELFTEST done

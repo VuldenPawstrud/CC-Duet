@@ -1,54 +1,39 @@
-12-14 20:14:41.866   521   590 V SplashScreenExceptionList: SplashScreen checking exception for package com.vulden.ccduet (target sdk:34) -> false
-12-14 20:14:41.868   521   590 I ActivityTaskManager: START u0 {flg=0x10000000 cmp=com.vulden.ccduet/.MainActivity (has extras)} with LAUNCH_SINGLE_TASK from uid 2000 (BAL_ALLOW_PERMISSION) result code=0
-12-14 20:14:41.894  2872  2872 I m.vulden.ccduet: Using CollectorTypeCC GC.
-12-14 20:14:41.894  2872  2872 W m.vulden.ccduet: Unexpected CPU variant for x86: x86_64.
-12-14 20:14:41.894  2872  2872 W m.vulden.ccduet: Known variants: atom, sandybridge, silvermont, goldmont, goldmont-plus, tremont, kabylake, default
-12-14 20:14:41.896  2872  2872 E m.vulden.ccduet: Not starting debugger since process cannot load the jdwp agent.
-12-14 20:14:41.956   521  2212 I ActivityManager: Start proc 2872:com.vulden.ccduet/u0a192 for next-top-activity {com.vulden.ccduet/com.vulden.ccduet.MainActivity}
-12-14 20:14:41.964   521  1888 D CoreBackPreview: Window{46d8e54 u0 Splash Screen com.vulden.ccduet}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@cf5a2dd, mPriority=0, mIsAnimationCallback=false}
-12-14 20:14:42.006   521   542 I BLASTSyncEngine: Unfinished container: ActivityRecord{2783ca9 u0 com.vulden.ccduet/.MainActivity t8}
-12-14 20:14:42.006   521   542 I BLASTSyncEngine: Unfinished container: Task{9ca1cf #8 type=standard A=10192:com.vulden.ccduet}
-12-14 20:14:42.013   521   539 V WindowManager:     info={id=7 t=CHANGE f=0x0 trk=0 r=[0@Point(0, 0)] c=[{WCT{RemoteToken{b30e5aa Task{9ca1cf #8 type=standard A=10192:com.vulden.ccduet}}} m=OPEN f=MOVE_TO_TOP leash=Surface(name=Task=8)/@0x5ae8fd9 sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) d=0},{WCT{RemoteToken{547c59b Task{1a7767f #1 type=home}}} m=TO_BACK f=SHOW_WALLPAPER leash=Surface(name=Task=1)/@0x316565 sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) d=0},{WCT{RemoteToken{ea68d38 Display{#0 state=ON size=1080x2400 ROTATION_0}}} m=CHANGE f=SHOW_WALLPAPER|IS_DISPLAY leash=Surface(name=WindowedMagnification:0:31)/@0xe9811cb sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) d=0}]}
-12-14 20:14:42.216  2872  2872 D nativeloader: Configuring clns-6 for other apk /data/app/~~XZk_FoY97pT6ZpUmGSMACQ==/com.vulden.ccduet-IFNr9O5yRs3jfc9E_yJgvg==/base.apk. target_sdk_version=34, uses_libraries=, library_path=/data/app/~~XZk_FoY97pT6ZpUmGSMACQ==/com.vulden.ccduet-IFNr9O5yRs3jfc9E_yJgvg==/lib/x86_64, permitted_path=/data:/mnt/expand:/data/user/0/com.vulden.ccduet
-12-14 20:14:42.222  2872  2872 V GraphicsEnvironment: ANGLE GameManagerService for com.vulden.ccduet: false
-12-14 20:14:42.222  2872  2872 V GraphicsEnvironment: com.vulden.ccduet is not listed in per-application setting
-12-14 20:14:42.284  1036  1036 D CarrierSvcBindHelper: onPackageAdded: com.vulden.ccduet
-12-14 20:14:42.378  1036  1374 D ImsResolver: maybeAddedImsService, packageName: com.vulden.ccduet
-12-14 20:14:42.543  2872  2872 W m.vulden.ccduet: Entry not found
-12-14 20:14:42.638  2872  3006 I cr_VariationsUtils: Failed reading seed file "/data/user/0/com.vulden.ccduet/app_webview/variations_seed_new"
-12-14 20:14:42.639  2872  3006 I cr_VariationsUtils: Failed reading seed file "/data/user/0/com.vulden.ccduet/app_webview/variations_seed"
-12-14 20:14:42.792  1036  1036 D CarrierSvcBindHelper: onPackageModified: com.vulden.ccduet
-12-14 20:14:42.806  1036  1374 D ImsResolver: maybeAddedImsService, packageName: com.vulden.ccduet
-12-14 20:14:43.841   521   550 I ActivityManager: Start proc 3164:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0ai9000 for  {com.vulden.ccduet/org.chromium.content.app.SandboxedProcessService0:0}
-12-14 20:14:44.129   521  1776 D CoreBackPreview: Window{47edf2a u0 com.vulden.ccduet/com.vulden.ccduet.MainActivity}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@2e485dd, mPriority=0, mIsAnimationCallback=false}
-12-14 20:14:44.562   521   539 I ActivityTaskManager: Displayed com.vulden.ccduet/.MainActivity for user 0: +2s697ms
-12-14 20:14:44.752   521  1889 W InputManager-JNI: Input channel object '46d8e54 Splash Screen com.vulden.ccduet (client)' was disposed without first being removed with the input manager!
-12-14 20:14:44.771   521  1776 D CoreBackPreview: Window{46d8e54 u0 Splash Screen com.vulden.ccduet EXITING}: Setting back callback null
-12-14 20:14:44.817   521  1807 I ImeTracker: com.vulden.ccduet:b976bc8c: onRequestHide at ORIGIN_SERVER_HIDE_INPUT reason HIDE_UNSPECIFIED_WINDOW
-12-14 20:14:44.817   521  1807 I ImeTracker: com.vulden.ccduet:b976bc8c: onCancelled at PHASE_SERVER_SHOULD_HIDE
-12-14 20:14:44.872  1525  1525 I GoogleInputMethodService: GoogleInputMethodService.onStartInput():1877 onStartInput(EditorInfo{inputType=0x0(NULL) imeOptions=0x0 privateImeOptions=null actionName=UNSPECIFIED actionLabel=null actionId=0 initialSelStart=-1 initialSelEnd=-1 initialCapsMode=0x0 hintText=null label=null packageName=com.vulden.ccduet fieldId=0 fieldName=null extras=null}, false)
-12-14 20:14:45.659  1628  1628 I AiAiEcho: AppFetcherImplV2 updateApps package:[com.vulden.ccduet], userId:[0], reason:[package is added.].
-12-14 20:14:46.148  1079  1148 I Launcher.IconCache: Database bulk icon loading failed, using fallback bulk icon loading for: ComponentInfo{com.vulden.ccduet/com.vulden.ccduet.MainActivity}
-12-14 20:14:46.929  2872  2872 I CCDuet  : SELFTEST claude result=Your Claude API key didn't work | invalid x-api-key
-12-14 20:14:47.717  2872  2872 I CCDuet  : SELFTEST openai result=Your ChatGPT API key didn't work | Incorrect API key provided: sk-selft*********-key. You can find your API key at https://platform.openai.com/account/api-keys.
-12-14 20:14:47.718  2872  2872 I CCDuet  : SELFTEST done
-12-14 20:14:49.944  1628  1628 I AiAiEcho: AppFetcherImpl onPackageChanged com.vulden.ccduet.
-12-14 20:14:49.954  1628  2985 I AiAiEcho: AppIndexer Package:[com.vulden.ccduet] UserProfile:[0] Enabled:[true].
-12-14 20:14:49.954  1628  2985 I AiAiEcho: AppFetcherImplV2 updateApps package:[com.vulden.ccduet], userId:[0], reason:[package is updated.].
-12-14 20:14:55.749  1468  3511 I BlockstoreStorage: Clearing Blockstore Data for package com.vulden.ccduet [CONTEXT service_id=258 ]
-12-14 20:14:56.167  1430  3744 I FontLog : Package com.vulden.ccduet has no metadata [CONTEXT service_id=132 ]
-12-14 20:15:15.304   521  2212 I ActivityTaskManager: START u0 {flg=0x10000000 cmp=com.vulden.ccduet/.MainActivity (has extras)} with LAUNCH_SINGLE_TASK from uid 2000 (BAL_ALLOW_PERMISSION) result code=3
-12-14 20:15:15.304   831   865 D WindowManagerShell: onActivityRestartAttempt: ComponentInfo{com.vulden.ccduet/com.vulden.ccduet.MainActivity}
-12-14 20:15:19.838   521  2212 D CoreBackPreview: Window{47edf2a u0 com.vulden.ccduet/com.vulden.ccduet.MainActivity}: Setting back callback null
-12-14 20:15:19.843   521  1614 W InputManager-JNI: Input channel object '47edf2a com.vulden.ccduet/com.vulden.ccduet.MainActivity (client)' was disposed without first being removed with the input manager!
-12-14 20:15:19.902  1525  1525 I GoogleInputMethodService: GoogleInputMethodService.onStartInput():1877 onStartInput(EditorInfo{inputType=0x0(NULL) imeOptions=0x0 privateImeOptions=null actionName=UNSPECIFIED actionLabel=null actionId=0 initialSelStart=-1 initialSelEnd=-1 initialCapsMode=0x0 hintText=null label=null packageName=com.vulden.ccduet fieldId=0 fieldName=null extras=null}, true)
-12-14 20:15:20.065  1525  1525 I GoogleInputMethodService: GoogleInputMethodService.onStartInput():1877 onStartInput(EditorInfo{inputType=0x0(NULL) imeOptions=0x0 privateImeOptions=null actionName=UNSPECIFIED actionLabel=null actionId=0 initialSelStart=-1 initialSelEnd=-1 initialCapsMode=0x0 hintText=null label=null packageName=com.vulden.ccduet fieldId=0 fieldName=null extras=null}, true)
-12-14 20:15:20.291   521   898 D CoreBackPreview: Window{15ea5a6 u0 com.vulden.ccduet/com.vulden.ccduet.MainActivity}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@beb998a, mPriority=0, mIsAnimationCallback=false}
-12-14 20:15:20.431  1525  1525 I GoogleInputMethodService: GoogleInputMethodService.onStartInput():1877 onStartInput(EditorInfo{inputType=0x0(NULL) imeOptions=0x0 privateImeOptions=null actionName=UNSPECIFIED actionLabel=null actionId=0 initialSelStart=-1 initialSelEnd=-1 initialCapsMode=0x0 hintText=null label=null packageName=com.vulden.ccduet fieldId=0 fieldName=null extras=null}, true)
-12-14 20:15:20.459   521  2222 I WindowManager: finishDrawing of relaunch: Window{15ea5a6 u0 com.vulden.ccduet/com.vulden.ccduet.MainActivity} 653ms
-12-14 20:15:21.039  2872  2872 I CCDuet  : SELFTEST claude result=Your Claude API key didn't work | invalid x-api-key
-12-14 20:15:21.199  2872  2872 I CCDuet  : SELFTEST openai result=Your ChatGPT API key didn't work | Incorrect API key provided: sk-selft*********-key. You can find your API key at https://platform.openai.com/account/api-keys.
-12-14 20:15:21.199  2872  2872 I CCDuet  : SELFTEST done
-12-14 20:15:21.786   521   535 I ImeTracker: com.vulden.ccduet:d5706d56: onRequestHide at ORIGIN_SERVER_HIDE_INPUT reason HIDE_UNSPECIFIED_WINDOW
-12-14 20:15:21.787   521   535 I ImeTracker: com.vulden.ccduet:d5706d56: onCancelled at PHASE_SERVER_SHOULD_HIDE
-12-14 20:15:21.795  1525  1525 I GoogleInputMethodService: GoogleInputMethodService.onStartInput():1877 onStartInput(EditorInfo{inputType=0x0(NULL) imeOptions=0x0 privateImeOptions=null actionName=UNSPECIFIED actionLabel=null actionId=0 initialSelStart=-1 initialSelEnd=-1 initialCapsMode=0x0 hintText=null label=null packageName=com.vulden.ccduet fieldId=0 fieldName=null extras=null}, false)
+12-14 20:35:27.753   521  1824 V SplashScreenExceptionList: SplashScreen checking exception for package com.vulden.ccduet (target sdk:34) -> false
+12-14 20:35:28.101   521  1824 I ActivityTaskManager: START u0 {flg=0x10000000 cmp=com.vulden.ccduet/.MainActivity (has extras)} with LAUNCH_SINGLE_TASK from uid 2000 (BAL_ALLOW_PERMISSION) result code=0
+12-14 20:35:28.360   521   819 D CoreBackPreview: Window{c93ef8c u0 Splash Screen com.vulden.ccduet}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@93b8eea, mPriority=0, mIsAnimationCallback=false}
+12-14 20:35:28.812   521   540 V WindowManager:     info={id=6 t=CLOSE f=0x0 trk=0 r=[0@Point(0, 0)] c=[{WCT{RemoteToken{8cadc58 Task{d52fee2 #8 type=standard A=10192:com.vulden.ccduet}}} m=OPEN f=MOVE_TO_TOP leash=Surface(name=Task=8)/@0xf6398c3 sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) d=0},{null m=TO_FRONT f=IS_WALLPAPER leash=Surface(name=WallpaperWindowToken{8cb7e3b token=android.os.Binder@5d78bc5})/@0xae8ec72 sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) d=0}]}
+12-14 20:35:29.073  2766  2766 I m.vulden.ccduet: Using CollectorTypeCC GC.
+12-14 20:35:29.073  2766  2766 W m.vulden.ccduet: Unexpected CPU variant for x86: x86_64.
+12-14 20:35:29.073  2766  2766 W m.vulden.ccduet: Known variants: atom, sandybridge, silvermont, goldmont, goldmont-plus, tremont, kabylake, default
+12-14 20:35:29.074  2766  2766 E m.vulden.ccduet: Not starting debugger since process cannot load the jdwp agent.
+12-14 20:35:29.152   521   801 I SdkSandboxManager: No SDKs used. Skipping SDK data reconcilation for CallingInfo{mUid=10192, mPackageName='com.vulden.ccduet, mAppProcessToken='null'}
+12-14 20:35:29.252   521   551 I ActivityManager: Start proc 2766:com.vulden.ccduet/u0a192 for next-top-activity {com.vulden.ccduet/com.vulden.ccduet.MainActivity}
+12-14 20:35:29.269   831   831 I SafetyLabelChangedBroadcastReceiver: received broadcast packageName: com.vulden.ccduet, current user: UserHandle{0}, packageChangeEvent: NEW_INSTALL, intent user: UserHandle{0}
+12-14 20:35:29.294  2766  2766 D nativeloader: Configuring clns-6 for other apk /data/app/~~ag6BQ3ZC1l-81Ubx67QRZw==/com.vulden.ccduet-CVbJUCCYMlzG9-vMthoz4Q==/base.apk. target_sdk_version=34, uses_libraries=, library_path=/data/app/~~ag6BQ3ZC1l-81Ubx67QRZw==/com.vulden.ccduet-CVbJUCCYMlzG9-vMthoz4Q==/lib/x86_64, permitted_path=/data:/mnt/expand:/data/user/0/com.vulden.ccduet
+12-14 20:35:29.299  2766  2766 V GraphicsEnvironment: ANGLE GameManagerService for com.vulden.ccduet: false
+12-14 20:35:29.299  2766  2766 V GraphicsEnvironment: com.vulden.ccduet is not listed in per-application setting
+12-14 20:35:29.414  2766  2766 W m.vulden.ccduet: Entry not found
+12-14 20:35:29.651  2766  2874 I cr_VariationsUtils: Failed reading seed file "/data/user/0/com.vulden.ccduet/app_webview/variations_seed_new"
+12-14 20:35:29.651  2766  2874 I cr_VariationsUtils: Failed reading seed file "/data/user/0/com.vulden.ccduet/app_webview/variations_seed"
+12-14 20:35:30.065  1041  1041 D CarrierSvcBindHelper: onPackageAdded: com.vulden.ccduet
+12-14 20:35:30.112  1041  1348 D ImsResolver: maybeAddedImsService, packageName: com.vulden.ccduet
+12-14 20:35:30.650   521   551 I ActivityManager: Start proc 2996:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0ai9000 for  {com.vulden.ccduet/org.chromium.content.app.SandboxedProcessService0:0}
+12-14 20:35:31.319   521  1857 D CoreBackPreview: Window{ed8551c u0 com.vulden.ccduet/com.vulden.ccduet.MainActivity}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@2202181, mPriority=0, mIsAnimationCallback=false}
+12-14 20:35:31.872   521   540 I ActivityTaskManager: Displayed com.vulden.ccduet/.MainActivity for user 0: +4s76ms
+12-14 20:35:31.914   521  1829 I ImeTracker: com.vulden.ccduet:6f501d87: onRequestHide at ORIGIN_SERVER_HIDE_INPUT reason HIDE_UNSPECIFIED_WINDOW
+12-14 20:35:31.915   521  1829 I ImeTracker: com.vulden.ccduet:6f501d87: onCancelled at PHASE_SERVER_SHOULD_HIDE
+12-14 20:35:31.934  1496  1496 I GoogleInputMethodService: GoogleInputMethodService.onStartInput():1877 onStartInput(EditorInfo{inputType=0x0(NULL) imeOptions=0x0 privateImeOptions=null actionName=UNSPECIFIED actionLabel=null actionId=0 initialSelStart=-1 initialSelEnd=-1 initialCapsMode=0x0 hintText=null label=null packageName=com.vulden.ccduet fieldId=0 fieldName=null extras=null}, false)
+12-14 20:35:32.748  2766  2766 I CCDuet  : SELFTEST claude result=Your Claude API key didn't work | invalid x-api-key
+12-14 20:35:33.959   521  1823 D CoreBackPreview: Window{c93ef8c u0 Splash Screen com.vulden.ccduet EXITING}: Setting back callback null
+12-14 20:35:33.959   521   536 W InputManager-JNI: Input channel object 'c93ef8c Splash Screen com.vulden.ccduet (client)' was disposed without first being removed with the input manager!
+12-14 20:35:35.071  2766  2766 I CCDuet  : SELFTEST openai result=Your ChatGPT API key didn't work | Incorrect API key provided: sk-selft*********-key. You can find your API key at https://platform.openai.com/account/api-keys.
+12-14 20:35:35.087  2766  2766 I CCDuet  : SELFTEST done
+12-14 20:35:38.929  1683  1683 I AiAiEcho: AppFetcherImplV2 updateApps package:[com.vulden.ccduet], userId:[0], reason:[package is added.].
+12-14 20:35:40.682  1434  3012 I BlockstoreStorage: Clearing Blockstore Data for package com.vulden.ccduet [CONTEXT service_id=258 ]
+12-14 20:35:41.177  1391  3499 I FontLog : Package com.vulden.ccduet has no metadata [CONTEXT service_id=132 ]
+12-14 20:36:02.766   521   947 I ActivityTaskManager: START u0 {flg=0x10000000 cmp=com.vulden.ccduet/.MainActivity (has extras)} with LAUNCH_SINGLE_TASK from uid 2000 (BAL_ALLOW_PERMISSION) result code=3
+12-14 20:36:02.767   830   864 D WindowManagerShell: onActivityRestartAttempt: ComponentInfo{com.vulden.ccduet/com.vulden.ccduet.MainActivity}
+12-14 20:36:07.175   521   947 I ActivityTaskManager: START u0 {flg=0x10000000 cmp=com.vulden.ccduet/.MainActivity (has extras)} with LAUNCH_SINGLE_TASK from uid 2000 (BAL_ALLOW_PERMISSION) result code=3
+12-14 20:36:07.176   830   864 D WindowManagerShell: onActivityRestartAttempt: ComponentInfo{com.vulden.ccduet/com.vulden.ccduet.MainActivity}
+12-14 20:36:11.774   521  1848 I ActivityTaskManager: START u0 {flg=0x10000000 cmp=com.vulden.ccduet/.MainActivity (has extras)} with LAUNCH_SINGLE_TASK from uid 2000 (BAL_ALLOW_PERMISSION) result code=3
+12-14 20:36:11.779   830   864 D WindowManagerShell: onActivityRestartAttempt: ComponentInfo{com.vulden.ccduet/com.vulden.ccduet.MainActivity}
